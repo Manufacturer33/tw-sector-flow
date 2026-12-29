@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>台股細產業資金流向追蹤平台｜連動《格局》財務六大指標</title>
+  <meta name="description" content="追蹤台股官方細產業鏈（ic.tpex.org.tw）與熱門實戰題材之成交比重、資金輪動四象限、漲跌廣度，並即時連動《格局》財務六大指標與雙軸甜蜜點。" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img src="/static/favicon.svg" alt="台股細產業資金流向" class="brand-mark" />
+        <div>
+          <h1 class="brand-title">台股細產業資金流向</h1>
+          <span class="brand-sub">雙軌分類 × 資金輪動四象限 ×《格局》雙軸甜蜜點</span>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="主要功能頁籤">
+        <button id="tab-btn-treemap" class="nav-tab active" data-tab="treemap">市場資金熱力圖</button>
+        <button id="tab-btn-leaderboard" class="nav-tab" data-tab="leaderboard">輪動排行榜</button>
+        <button id="tab-btn-quadrant" class="nav-tab" data-tab="quadrant">四象限與軌跡</button>
+        <button id="tab-btn-glossary" class="nav-tab" data-tab="glossary">名詞速查</button>
+      </nav>
+
+      <div class="data-meta" id="header-meta">
+        <span class="meta-pill">載入資料中…</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Global Controls -->
+    <section class="control-bar" aria-label="全域篩選條件">
+      <div class="ctrl-group">
+        <span class="ctrl-label">分類軌道</span>
+        <div class="seg" id="track-seg">
+          <button class="seg-btn active" data-track="theme">熱門題材</button>
+          <button class="seg-btn" data-track="official">官方細產業</button>
+          <button class="seg-btn" data-track="all">全部合併</button>
+          <button class="seg-btn" data-track="custom">自訂</button>
+        </div>
+        <button id="btn-manage-custom" class="btn btn-gold" title="新增或編輯自訂題材族群">＋ 自訂</button>
+      </div>
+
+      <div class="ctrl-group">
+        <span class="ctrl-label">週期</span>
+        <div class="seg" id="horizon-seg">
+          <button class="seg-btn active" data-horizon="1">當日 1D</button>
+          <button class="seg-btn" data-horizon="5">5日</button>
+          <button class="seg-btn" data-horizon="20">20日</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <span class="ctrl-label" title="切換《格局》雙年度估價基準；12～3 月建議觀察下年度預估">格局年度</span>
+        <div class="seg" id="val-horizon-seg">
+          <button class="seg-btn horizon-gold" data-vh="curr" id="btn-vh-curr">2026E</button>
+          <button class="seg-btn horizon-gold" data-vh="next" id="btn-vh-next">2027E</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <label class="toggle-chip" id="lbl-ex2330" title="自市場成交分母與各細產業中排除台積電（2330），檢視中小型股真實資金流向">
+          <input type="checkbox" id="chk-ex2330" />排除台積電
+        </label>
+        <label class="toggle-chip" id="lbl-exfin" title="排除金融保險股">
+          <input type="checkbox" id="chk-exfin" />排除金融股
+        </label>
+      </div>
+
+      <div class="ctrl-group">
+        <span class="ctrl-label">均成交值</span>
+        <select id="sel-min-turn" class="ctrl-select" aria-label="最低日均成交金額">
+          <option value="0">全部</option>
+          <option value="5">&ge; 5 億</option>
+          <option value="20">&ge; 20 億</option>
+        </select>
+      </div>
+
+      <div class="search-wrap">
+        <span class="search-icon">⌕</span>
+        <input id="global-search" class="ctrl-input" type="search" placeholder="搜尋細產業，或輸入股號／股名反查（如 2383）" />
+        <button id="btn-clear-search" class="search-clear hidden" aria-label="清除搜尋">×</button>
+      </div>
+    </section>
+
+    <!-- Stock-to-Sector Reverse Lookup Banner -->
+    <div id="reverse-banner" class="reverse-banner hidden"></div>
+
+    <!-- KPI Strip -->
+    <section class="kpi-strip" id="kpi-strip" aria-label="全市場資金總覽">
+      <div class="kpi-card"><div class="kpi-title">載入中</div><div class="kpi-val">—</div></div>
+      <div class="kpi-card"><div class="kpi-title">最強吸金族群</div><div class="kpi-val">—</div></div>
+      <div class="kpi-card"><div class="kpi-title">風口 × 格局甜蜜點</div><div class="kpi-val">—</div></div>
+      <div class="kpi-card"><div class="kpi-title">資金退潮警示</div><div class="kpi-val">—</div></div>
+    </section>
+
+    <!-- Tab 1: Market Capital Treemap -->
+    <section id="view-treemap" class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">市場資金熱力圖 <span class="kind-badge" id="tm-count-badge"></span></h2>
+          <p class="panel-desc">區塊面積＝細產業佔全市場去重成交金額比重（%）；點擊任一區塊展開成分股與《格局》甜蜜點明細。</p>
+        </div>
+        <div class="panel-actions">
+          <div class="seg" id="tm-group-seg">
+            <button class="seg-btn active" data-tmg="grouped">依大類分組</button>
+            <button class="seg-btn" data-tmg="flat">全市場扁平</button>
+          </div>
+          <div class="seg" id="tm-color-seg">
+            <button class="seg-btn active" data-tmc="ret">著色：加權漲跌幅</button>
+            <button class="seg-btn" data-tmc="inflow">著色：吸金倍數 vs 20MA</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="treemap-container" class="treemap-wrap">
+        <div class="loading-box">正在計算細產業資金熱力圖…</div>
+      </div>
+      <div class="tm-legend" id="tm-legend"></div>
+    </section>
+
+    <!-- Tab 2: Rotation Leaderboard -->
+    <section id="view-leaderboard" class="panel hidden">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">細產業資金輪動排行榜 <span class="kind-badge" id="lb-count-badge"></span></h2>
+          <p class="panel-desc">比較各細產業佔比變化、吸金倍數（比重 vs 20MA）、加權／等權報酬、上漲廣度與《格局》共振檔數。</p>
+        </div>
+        <div class="panel-actions">
+          <select id="sel-parent-filter" class="ctrl-select" aria-label="篩選上層產業鏈或題材大類">
+            <option value="">全部上層分類</option>
+          </select>
+          <button id="btn-export-csv" class="btn">⬇ 匯出 CSV</button>
+        </div>
+      </div>
+
+      <div class="preset-bar" id="preset-bar">
+        <button class="preset-btn active" data-preset="all">全部</button>
+        <button class="preset-btn" data-preset="surge">🔥 爆量吸金起漲</button>
+        <button class="preset-btn gold" data-preset="sweet">★ 風口 × 格局甜蜜點</button>
+        <button class="preset-btn" data-preset="breadth">🚀 強勢齊漲（廣度 &ge; 70%）</button>
+        <button class="preset-btn" data-preset="cold_gem">💎 冷門低基期好股</button>
+        <button class="preset-btn" data-preset="outflow">❄️ 資金退潮警示</button>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table" id="lb-table">
+          <thead>
+            <tr>
+              <th class="center" data-sort="rank">#</th>
+              <th class="left" data-sort="name">細產業 / 象限</th>
+              <th data-sort="turn_yi">成交值(億) / 比重</th>
+              <th data-sort="share_ratio_20d">吸金倍數 / Δ%p</th>
+              <th data-sort="weighted_ret_pct">加權 / 等權漲跌</th>
+              <th class="center" data-sort="breadth_pct">上漲廣度</th>
+              <th class="center" data-sort="sweet_count">★格局甜蜜點</th>
+              <th class="left">領漲吸金龍頭</th>
+              <th class="center">近20日比重</th>
+            </tr>
+          </thead>
+          <tbody id="lb-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab 3: Quadrant & 60D Trajectory -->
+    <section id="view-quadrant" class="hidden">
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">資金輪動四象限圖（順時針輪動週期）</h2>
+            <p class="panel-desc">橫軸＝3日平滑比重近 60 日水位百分位（中線 55%）；縱軸＝短期吸金與動能綜合分數。點擊氣泡可加入下方軌跡比較並顯示近 10 日尾巴（最多 5 個族群）。</p>
+          </div>
+          <div class="panel-actions">
+            <label class="toggle-chip" id="lbl-quad-sweet">
+              <input type="checkbox" id="chk-quad-sweet" />只顯示含 ★ 甜蜜點族群
+            </label>
+            <button id="btn-quad-top3" class="btn">帶入前 3 吸金族群</button>
+            <button id="btn-quad-clear" class="btn">清除選取</button>
+          </div>
+        </div>
+
+        <div class="preset-bar" id="quad-filter-bar">
+          <button class="preset-btn active" data-qf="all">全部象限</button>
+          <button class="preset-btn" data-qf="SURGE_START">🚀 吸金起漲（左上）</button>
+          <button class="preset-btn" data-qf="CROWDED_HOT">🔥 擁擠過熱（右上）</button>
+          <button class="preset-btn" data-qf="OUTFLOW_FADE">🍂 資金退潮（右下）</button>
+          <button class="preset-btn" data-qf="COLD_BASE">💎 冷門築底（左下）</button>
+        </div>
+
+        <div class="chart-box" id="quad-chart-box"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">多族群歷史軌跡比較</h2>
+            <p class="panel-desc">同步檢視選取族群之成交比重（%）消長，或族群加權累積報酬（%）走勢。</p>
+          </div>
+          <div class="panel-actions">
+            <div class="seg" id="trend-metric-seg">
+              <button class="seg-btn active" data-tm="share">成交比重 (%)</button>
+              <button class="seg-btn" data-tm="cumret">加權累積報酬 (%)</button>
+            </div>
+            <div class="seg" id="trend-days-seg">
+              <button class="seg-btn" data-td="20">近 20 日</button>
+              <button class="seg-btn active" data-td="60">近 60 日</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="compare-tray" id="compare-tray"></div>
+        <div class="chart-box" id="trend-chart-box"></div>
+      </div>
+    </section>
+
+    <!-- Tab 4: Glossary & Methodology -->
+    <section id="view-glossary" class="panel hidden">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">名詞與資金判讀速查</h2>
+          <p class="panel-desc">幫助快速理解本平台量化口徑、四象限輪動模型與《格局》五色現價位置規則。</p>
+        </div>
+        <div class="panel-actions">
+          <input id="glossary-search" class="ctrl-input" type="search" placeholder="搜尋名詞（例如：吸金倍數、甜蜜點）" style="min-width:240px;" />
+        </div>
+      </div>
+      <div class="glossary-grid" id="glossary-grid"></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span id="footer-sources">資料來源：TWSE 證交所 OpenAPI、TPEx 櫃買中心產業價值鏈平台（ic.tpex.org.tw）、Yahoo Finance 日線、聯動《格局》財務六大指標。</span>
+    <span>本站為量化研究工具，僅供資訊參考，不構成任何投資建議。台股慣例：紅漲／流入、綠跌／流出。</span>
+  </footer>
+
+  <!-- Floating Tooltip -->
+  <div id="floating-tip" class="floating-tip hidden"></div>
+
+  <!-- Constituent Drill-Down Drawer -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="drawer" id="drawer">
+      <div class="drawer-header">
+        <div>
+          <h2 class="drawer-title" id="drawer-title">細產業明細</h2>
+          <p class="drawer-desc" id="drawer-desc"></p>
+        </div>
+        <button id="drawer-close" class="drawer-close" aria-label="關閉明細">×</button>
+      </div>
+      <div class="drawer-body">
+        <div class="drawer-kpis" id="drawer-kpis"></div>
+        <div class="panel-head" style="margin-bottom:6px;">
+          <strong style="font-size:13px;color:var(--navy);">近 60 日資金比重柱狀 ＆ 族群加權累積指數</strong>
+          <div class="panel-actions">
+            <button id="drawer-add-compare" class="btn btn-gold">＋ 加入四象限比較</button>
+          </div>
+        </div>
+        <div class="chart-box" id="drawer-chart-box" style="margin-bottom:14px;"></div>
+
+        <div class="panel-head" style="margin-bottom:8px;">
+          <div class="preset-bar" style="margin:0;" id="drawer-filter-bar">
+            <button class="preset-btn active" data-df="all">全部成分股</button>
+            <button class="preset-btn gold" data-df="sweet">只看 ★ 雙軸甜蜜點</button>
+            <button class="preset-btn" data-df="inv">只看 值得投資</button>
+          </div>
+          <span class="text-muted" id="drawer-stock-count" style="font-size:12px;"></span>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table" id="drawer-table">
+            <thead>
+              <tr>
+                <th class="left" data-dsort="id">代號 / 名稱</th>
+                <th data-dsort="close">收盤價</th>
+                <th data-dsort="r1">1D%</th>
+                <th data-dsort="r5">5D%</th>
+                <th data-dsort="r20">20D%</th>
+                <th data-dsort="turn_yi">成交值(億) / 佔比</th>
+                <th data-dsort="rvol">量比</th>
+                <th class="center" data-dsort="score">格局總分</th>
+                <th class="center" data-dsort="dist_l">現價位置（<span id="drawer-vh-lbl">2027E</span>）</th>
+                <th class="center">L～M～H 區間</th>
+                <th class="center">健診</th>
+              </tr>
+            </thead>
+            <tbody id="drawer-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Theme Manager Modal -->
+  <div id="custom-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>管理自訂題材族群（瀏覽器本機儲存）</h3>
+        <button id="custom-modal-close" class="btn">關閉</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <input type="hidden" id="cm-id" />
+          <div class="form-field">
+            <label for="cm-name">族群名稱</label>
+            <input id="cm-name" type="text" placeholder="例如：先進封裝設備自選" />
+          </div>
+          <div class="form-field">
+            <label for="cm-desc">備註說明（選填）</label>
+            <input id="cm-desc" type="text" placeholder="例如：個人追蹤名單" />
+          </div>
+          <div class="form-field">
+            <label for="cm-codes">成分股 4 碼代號（支援空白、逗號、換行分隔）</label>
+            <textarea id="cm-codes" rows="3" placeholder="3131, 3583, 6187, 6640"></textarea>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button id="cm-save" class="btn btn-primary">儲存族群</button>
+            <button id="cm-reset" class="btn">清空表單</button>
+            <button id="cm-export" class="btn" style="margin-left:auto;">匯出 JSON</button>
+            <label class="btn" style="cursor:pointer;">匯入 JSON<input id="cm-import" type="file" accept="application/json" class="hidden" /></label>
+          </div>
+          <div id="cm-msg" style="font-size:12px;color:var(--text-muted);"></div>
+        </div>
+
+        <div class="custom-list" id="cm-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

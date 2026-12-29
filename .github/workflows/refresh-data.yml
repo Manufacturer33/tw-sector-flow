@@ -1,0 +1,67 @@
+name: Refresh Daily Sector Flow & Deploy Pages
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 16:35 & 20:05 Taiwan time (UTC+8), Mon-Fri after TWSE/TPEx post-market close
+    - cron: '35 8 * * 1-5'
+    - cron: '5 12 * * 1-5'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  refresh-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Fetch market data, analyze sectors & build static site
+        run: |
+          python3 src/fetcher.py
+          python3 src/analyzer.py
+          python3 tools/build_site.py
+          python3 -m unittest discover -s tests -v
+
+      - name: Commit updated data JSON if changed
+        run: |
+          if ! git diff --quiet -- data/sector_flow.json config/ic_taxonomy_seed.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data/sector_flow.json config/ic_taxonomy_seed.json
+            git commit -m "chore: refresh daily sector flow data"
+            git push origin main
+          else
+            echo "No changes in sector_flow.json"
+          fi
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

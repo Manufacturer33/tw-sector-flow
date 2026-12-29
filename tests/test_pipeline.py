@@ -1,0 +1,94 @@
+"""Automated validation tests for tw-sector-flow taxonomy, analytics, and static site build."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "src"))
+
+from analyzer import eval_geju_horizon  # noqa: E402
+from taxonomy import load_official_taxonomy, load_themes  # noqa: E402
+
+
+class TestTaxonomyAndData(unittest.TestCase):
+    def test_official_taxonomy_integrity(self):
+        tax = load_official_taxonomy(refresh=False)
+        secs = tax.get("sectors", [])
+        self.assertGreaterEqual(len(secs), 180, "Expected >= 180 official ic.tpex sub-industries")
+        ids = [s["id"] for s in secs]
+        names = [s["name"] for s in secs]
+        self.assertEqual(len(ids), len(set(ids)), "Duplicate official sector IDs found")
+        self.assertEqual(len(names), len(set(names)), "Duplicate ambiguous official sector names found")
+
+    def test_themes_integrity(self):
+        themes = load_themes()
+        self.assertGreaterEqual(len(themes), 25, "Expected >= 25 curated Taiwan themes")
+        ids = [t["id"] for t in themes]
+        names = [t["name"] for t in themes]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(len(names), len(set(names)))
+        # Ensure clean separation between semiconductor fab engineering and construction
+        fab = next(t for t in themes if t["id"] == "theme_semi_fab")
+        self.assertIn("2404", fab["stocks"])
+        self.assertIn("6139", fab["stocks"])
+
+    def test_geju_five_color_and_sweet_spot_parity(self):
+        base_h = {"y": 2027, "eps": 10.0, "l": 100.0, "m": 150.0, "h": 200.0, "cf": "HIGH"}
+        self.assertEqual(eval_geju_horizon(75.0, True, "HIGH", base_h)["z"], "EXTREME_LOW")
+        self.assertFalse(eval_geju_horizon(75.0, True, "HIGH", base_h)["ss"])
+        self.assertEqual(eval_geju_horizon(90.0, True, "HIGH", base_h)["z"], "BELOW_L")
+        self.assertTrue(eval_geju_horizon(90.0, True, "HIGH", base_h)["ss"])
+        self.assertEqual(eval_geju_horizon(120.0, True, "HIGH", base_h)["z"], "L_TO_MID")
+        self.assertTrue(eval_geju_horizon(120.0, True, "HIGH", base_h)["ss"])
+        self.assertFalse(eval_geju_horizon(120.0, False, "HIGH", base_h)["ss"])
+        self.assertEqual(eval_geju_horizon(170.0, True, "HIGH", base_h)["z"], "MID_TO_H")
+        self.assertFalse(eval_geju_horizon(170.0, True, "HIGH", base_h)["ss"])
+        self.assertEqual(eval_geju_horizon(220.0, True, "HIGH", base_h)["z"], "RERATING_OR_HOT")
+
+    def test_sector_flow_json_invariants(self):
+        path = os.path.join(ROOT, "data", "sector_flow.json")
+        self.assertTrue(os.path.exists(path), "data/sector_flow.json must exist")
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+
+        meta = data["meta"]
+        stocks = data["stocks"]
+        sectors = data["sectors"]
+
+        self.assertGreaterEqual(meta["stock_count"], 1500)
+        self.assertGreaterEqual(meta["official_count"], 180)
+        self.assertGreaterEqual(meta["theme_count"], 25)
+        self.assertGreaterEqual(len(meta["dates"]), 40)
+
+        # Verify deduplicated market denominator: mkt_turn_m == sum of unique stocks on last day
+        sum_all = round(sum(s["t"][-1] for s in stocks.values()), 1)
+        self.assertAlmostEqual(meta["mkt_turn_m"][-1], sum_all, delta=5.0)
+        self.assertLess(meta["mkt_turn_ex2330_m"][-1], meta["mkt_turn_m"][-1])
+        self.assertLess(meta["mkt_turn_exfin_m"][-1], meta["mkt_turn_m"][-1])
+
+        # Verify every sector breadth & quadrant invariants
+        valid_quads = {"SURGE_START", "CROWDED_HOT", "OUTFLOW_FADE", "COLD_BASE"}
+        for sec in sectors:
+            self.assertIn(sec["quadrant"], valid_quads)
+            self.assertEqual(len(sec["share_series"]), len(meta["dates"]))
+            for wk in ("m1", "m5", "m20"):
+                m = sec[wk]
+                self.assertEqual(m["up_count"] + m["flat_count"] + m["down_count"], sec["count"])
+                self.assertGreaterEqual(m["share_pct"], 0.0)
+                self.assertLessEqual(m["share_pct"], 100.0)
+
+    def test_site_bundle_exists(self):
+        site_dir = os.path.join(ROOT, "site")
+        if os.path.isdir(site_dir):
+            self.assertTrue(os.path.exists(os.path.join(site_dir, "index.html")))
+            self.assertTrue(os.path.exists(os.path.join(site_dir, "api-shim.js")))
+            self.assertTrue(os.path.exists(os.path.join(site_dir, "data", "sector_flow.json")))
+            self.assertTrue(os.path.exists(os.path.join(site_dir, ".nojekyll")))
+
+
+if __name__ == "__main__":
+    unittest.main()

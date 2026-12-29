@@ -1,0 +1,1701 @@
+/* 台股細產業資金流向追蹤平台 — Frontend Engine (Vanilla JS, zero dependencies) */
+(function () {
+  "use strict";
+
+  const CUSTOM_KEY = "tw_sector_flow_custom_themes_v1";
+  const COMPARE_COLORS = ["#c81e2b", "#1d4ed8", "#0d7a4e", "#d97706", "#7c3aed"];
+  const QUAD_META = {
+    SURGE_START: { label: "吸金起漲", icon: "🚀", cls: "q-SURGE_START", color: "#c81e2b" },
+    CROWDED_HOT: { label: "擁擠過熱", icon: "🔥", cls: "q-CROWDED_HOT", color: "#c2410c" },
+    OUTFLOW_FADE: { label: "資金退潮", icon: "🍂", cls: "q-OUTFLOW_FADE", color: "#047857" },
+    COLD_BASE: { label: "冷門築底", icon: "💎", cls: "q-COLD_BASE", color: "#475569" },
+  };
+  const ZONE_SHORT = {
+    EXTREME_LOW: "遠低於L",
+    BELOW_L: "低於L",
+    L_TO_MID: "L～中線",
+    MID_TO_H: "中線～H",
+    RERATING_OR_HOT: "超過H",
+    NA: "不適用",
+  };
+  const GLOSSARY_ITEMS = [
+    {
+      title: "全市場去重分母原則（防膨脹失真）",
+      body: "官方細產業與熱門題材之間會有重疊成分股（例如同一家公司同時屬於 AI 伺服器與電源供應器）。本平台計算「成交金額比重（%）」時，分母永遠採用全市場唯一上市櫃普通股的總成交值加總（可選擇排除台積電 2330 或金融股），絕不拿各細產業金額相加當分母。",
+    },
+    {
+      title: "吸金倍數（比重 vs 20MA）",
+      body: "公式＝當期細產業成交比重 ÷ 近 20 交易日平均比重。大盤爆量時所有類股成交金額都會放大，容易產生假突破錯覺；改看「比重倍數」才能真實衡量資金是否正從其他族群轉移集中到此細產業（大於 1.25x 代表明顯吸金）。",
+    },
+    {
+      title: "比重增減（Δ%p 百分點）",
+      body: "代表資金佔比相較基準期的絕對百分點變化：1D 比較前 5 日均佔比、5D 比較 20 日均佔比、20D 比較前一個 20 日區間（t-40～t-20）。",
+    },
+    {
+      title: "成交值加權漲跌幅 vs 等權漲跌幅",
+      body: "加權漲跌＝各成分股報酬以該期間成交金額加權平均，反映大資金主戰場損益；等權漲跌＝每檔權重相同。若加權大漲但等權持平或下跌，代表只有少數權值龍頭拉抬；兩者齊揚且廣度高，族群健康度較佳。",
+    },
+    {
+      title: "上漲廣度與領漲吸金龍頭",
+      body: "廣度＝區間上漲家數 ÷ 族群有效家數。強勢齊漲（廣度 ≥ 70%）代表資金擴散至中小型股，延續性較單股急拉佳。領漲吸金龍頭優先挑選報酬為正且期間成交金額最大的前三檔。",
+    },
+    {
+      title: "順時針四象限資金輪動圖",
+      body: "橫軸為「3日平滑比重在近 60 日自身分布的百分位（中線 55%）」，衡量擁擠度；縱軸為結合 5 日吸金倍數、加權報酬與廣度的綜合動能分數。典型輪動方向為順時針：冷門築底（左下）→ 吸金起漲（左上）→ 擁擠過熱（右上）→ 資金退潮（右下）。",
+    },
+    {
+      title: "《格局》五色現價位置膠囊",
+      body: "以每日最新收盤價即時對照《格局》財務六大指標雙年度估價目標 L / M / H：橘黃「遠低於L（<-20%，小心低基期失真）」、淺藍「低於L（-20%～0%）」、翠綠「L～中線（核心修復區）」、灰藍「中線～H（穩健趨勢區）」、粉紅「超過H（高預期／熱區）」。",
+    },
+    {
+      title: "★ 風口 ×《格局》雙軸甜蜜點共振",
+      body: "當個股同時符合：財務六大指標「值得投資（均分 ≥ 3.0、無 C、無大幅退步）」、估價把握度 HIGH、dist_L ≥ -20% 且現價 ≤ 中線 M，即標記為「★ 雙軸甜蜜點」。搭配本平台找出吸金起漲（或冷門築底轉強）且內含多檔 ★ 甜蜜點的細產業，兼顧資金動能與基本面安全邊際。",
+    },
+    {
+      title: "排除台積電（2330）開關",
+      body: "台積電單檔經常佔全市場成交額 10%～20% 以上，大幅影響其他產業的比重變化與半導體族群報酬。開啟「排除台積電」後，瀏覽器會即時重新以 Ex-2330 分母計算全站所有數值與熱力圖。",
+    },
+    {
+      title: "格局年度（2026E / 2027E）跨年視角",
+      body: "每年 3/11（1～2 月合併營收公布後）《格局》自動切換至新年度。在 12 月～3 月的跨年財報期，市場常提前定價下年度獲利，本平台預設自動高亮建議年度，亦可一鍵手動對照兩個年度的甜蜜點差異。",
+    },
+    {
+      title: "官方細產業 vs 熱門題材雙軌分類",
+      body: "官方軌道取自櫃買中心「產業價值鏈資訊平台（ic.tpex.org.tw）」47 條產業鏈之細分節點；題材軌道則整理台股實戰高辨識度族群（如 CoWoS、CPO、BBU、水冷散熱、無塵室廠務等）。您也可透過「＋ 自訂」建立個人追蹤清單（儲存於本機瀏覽器）。",
+    },
+  ];
+
+  const state = {
+    raw: null,
+    activeTab: "treemap",
+    track: "theme", // theme | official | all | custom
+    horizon: 1, // 1 | 5 | 20
+    valHorizon: "next", // curr | next
+    ex2330: false,
+    exFin: false,
+    minTurnYi: 0,
+    search: "",
+    tmGroup: "grouped", // grouped | flat
+    tmColor: "ret", // ret | inflow
+    lbPreset: "all",
+    lbParent: "",
+    lbSortKey: "share_ratio_20d",
+    lbSortDir: "desc",
+    quadFilter: "all",
+    quadSweetOnly: false,
+    compareIds: [],
+    trendMetric: "share", // share | cumret
+    trendDays: 60,
+    drawerSectorId: null,
+    drawerFilter: "all",
+    drawerSortKey: "turn_yi",
+    drawerSortDir: "desc",
+    customThemes: [],
+    computedSectors: [],
+    mktTurnM: [],
+    mktVolRatio20: 1,
+    reverseMatchStock: null,
+  };
+
+  function el(id) { return document.getElementById(id); }
+
+  function escHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtPct(v, digits = 2, showPlus = true) {
+    if (v === null || v === undefined || Number.isNaN(v)) return "—";
+    const sign = showPlus && v > 0 ? "+" : "";
+    return `${sign}${Number(v).toFixed(digits)}%`;
+  }
+
+  function fmtYi(v) {
+    if (v === null || v === undefined || Number.isNaN(v)) return "—";
+    return v >= 100 ? Math.round(v).toLocaleString("zh-TW") : Number(v).toFixed(v >= 10 ? 1 : 2);
+  }
+
+  function retClass(v) {
+    if (v > 0.01) return "text-up";
+    if (v < -0.01) return "text-down";
+    return "text-flat";
+  }
+
+  function loadCustomThemes() {
+    try {
+      const raw = localStorage.getItem(CUSTOM_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) return arr;
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  function saveCustomThemes() {
+    try {
+      localStorage.setItem(CUSTOM_KEY, JSON.stringify(state.customThemes));
+    } catch (_) {}
+  }
+
+  function getStockHorizonEval(stk) {
+    if (!stk || !stk.g) return null;
+    return state.valHorizon === "next" ? stk.g.nh : stk.g.ch;
+  }
+
+  function percentileRank(val, arr) {
+    if (!arr.length) return 50;
+    let less = 0, eq = 0;
+    for (let i = 0; i < arr.length; i++) {
+      if (arr[i] < val) less++;
+      else if (arr[i] === val) eq++;
+    }
+    return Math.round(((less + 0.5 * eq) / arr.length) * 1000) / 10;
+  }
+
+  function classifyQuad(x, y, midX) {
+    if (x < midX && y > 0) return "SURGE_START";
+    if (x >= midX && y > 0) return "CROWDED_HOT";
+    if (x >= midX && y <= 0) return "OUTFLOW_FADE";
+    return "COLD_BASE";
+  }
+
+  function computeWindowFromSeries(sIds, stocks, sTurnM, mktTurnM, w, tEnd) {
+    const startIdx = Math.max(0, tEnd - w + 1);
+    const baseIdx = Math.max(0, tEnd - w);
+    const days = tEnd - startIdx + 1;
+
+    let sumTurn = 0, sumMkt = 0;
+    for (let i = startIdx; i <= tEnd; i++) {
+      sumTurn += sTurnM[i] || 0;
+      sumMkt += mktTurnM[i] || 0;
+    }
+    const turnYi = sumTurn / 100;
+    const avgTurnYi = days > 0 ? turnYi / days : 0;
+    const sharePct = sumMkt > 0 ? (sumTurn / sumMkt) * 100 : 0;
+
+    let pStart, pEnd;
+    if (w === 1) { pStart = Math.max(0, tEnd - 5); pEnd = tEnd; }
+    else if (w === 5) { pStart = Math.max(0, tEnd - 19); pEnd = tEnd + 1; }
+    else { pStart = Math.max(0, tEnd - 39); pEnd = Math.max(pStart + 1, tEnd - 19); }
+    let pTurn = 0, pMkt = 0;
+    for (let i = pStart; i < pEnd; i++) {
+      pTurn += sTurnM[i] || 0;
+      pMkt += mktTurnM[i] || 0;
+    }
+    const baseShare = pMkt > 0 ? (pTurn / pMkt) * 100 : sharePct;
+    const shareDeltaPp = sharePct - baseShare;
+
+    const s20Start = Math.max(0, tEnd - 19);
+    let s20Turn = 0, s20Mkt = 0;
+    for (let i = s20Start; i <= tEnd; i++) {
+      s20Turn += sTurnM[i] || 0;
+      s20Mkt += mktTurnM[i] || 0;
+    }
+    const share20d = s20Mkt > 0 ? (s20Turn / s20Mkt) * 100 : sharePct;
+    const avgTurn20dM = s20Turn / Math.max(1, tEnd - s20Start + 1);
+    const avgTurnWM = sumTurn / Math.max(1, days);
+    const shareRatio20d = share20d > 0.0001 ? sharePct / share20d : 1;
+    const turnRvol20d = avgTurn20dM > 0.01 ? avgTurnWM / avgTurn20dM : 1;
+
+    let up = 0, flat = 0, down = 0, strongUp = 0, limitUp = 0;
+    let wNum = 0, wDen = 0, ewSum = 0;
+    const perf = [];
+
+    for (let k = 0; k < sIds.length; k++) {
+      const sid = sIds[k];
+      const st = stocks[sid];
+      const cs = st.c;
+      const ts = st.t;
+      const cEnd = cs[tEnd];
+      const cBase = cs[baseIdx];
+      let tW = 0;
+      for (let i = startIdx; i <= tEnd; i++) tW += ts[i] || 0;
+      let ret = 0;
+      if (cEnd != null && cBase != null && cBase > 0 && tEnd > baseIdx) {
+        ret = (cEnd / cBase - 1) * 100;
+      } else if (cEnd != null) {
+        for (let i = baseIdx; i <= tEnd; i++) {
+          if (cs[i] != null && cs[i] > 0) {
+            ret = (cEnd / cs[i] - 1) * 100;
+            break;
+          }
+        }
+      }
+      ewSum += ret;
+      if (ret > 0.01) up++;
+      else if (ret < -0.01) down++;
+      else flat++;
+      if (ret >= 5.0) strongUp++;
+      if ((w === 1 && ret >= 9.5) || (w > 1 && ret >= 15.0)) limitUp++;
+      if (tW > 0) { wNum += ret * tW; wDen += tW; }
+      perf.push({ id: sid, r: Math.round(ret * 100) / 100, t: Math.round(tW) / 100 });
+    }
+
+    const n = sIds.length;
+    const wRet = wDen > 0 ? wNum / wDen : (n > 0 ? ewSum / n : 0);
+    const ewRet = n > 0 ? ewSum / n : 0;
+    const breadth = n > 0 ? (up / n) * 100 : 0;
+
+    perf.sort((a, b) => ((b.r > 0 ? 1 : 0) - (a.r > 0 ? 1 : 0)) || (b.t - a.t) || (b.r - a.r));
+    return {
+      turn_yi: Math.round(turnYi * 100) / 100,
+      avg_turn_yi: Math.round(avgTurnYi * 100) / 100,
+      share_pct: Math.round(sharePct * 1000) / 1000,
+      share_delta_pp: Math.round(shareDeltaPp * 1000) / 1000,
+      share_ratio_20d: Math.round(shareRatio20d * 1000) / 1000,
+      turn_rvol_20d: Math.round(turnRvol20d * 1000) / 1000,
+      weighted_ret_pct: Math.round(wRet * 100) / 100,
+      ew_ret_pct: Math.round(ewRet * 100) / 100,
+      breadth_pct: Math.round(breadth * 10) / 10,
+      up_count: up,
+      flat_count: flat,
+      down_count: down,
+      strong_up_count: strongUp,
+      limit_up_count: limitUp,
+      leaders: perf.slice(0, 3),
+    };
+  }
+
+  function recomputeSectorDynamic(secDef, stocks, mktTurnM, nDays, midX) {
+    const activeIds = secDef.stock_ids.filter((sid) => {
+      const st = stocks[sid];
+      if (!st) return false;
+      if (state.ex2330 && sid === "2330") return false;
+      if (state.exFin && st.fin === 1) return false;
+      return true;
+    });
+    if (activeIds.length < (secDef.kind === "custom" ? 1 : 2)) return null;
+
+    const sTurnM = new Array(nDays).fill(0);
+    const sShare = new Array(nDays).fill(0);
+    for (let t = 0; t < nDays; t++) {
+      let tot = 0;
+      for (let k = 0; k < activeIds.length; k++) tot += stocks[activeIds[k]].t[t] || 0;
+      sTurnM[t] = tot;
+      sShare[t] = mktTurnM[t] > 0 ? (tot / mktTurnM[t]) * 100 : 0;
+    }
+
+    const sWretDaily = new Array(nDays).fill(0);
+    for (let t = 1; t < nDays; t++) {
+      let num = 0, den = 0, ewS = 0, ewC = 0;
+      for (let k = 0; k < activeIds.length; k++) {
+        const st = stocks[activeIds[k]];
+        const c0 = st.c[t - 1], c1 = st.c[t], tw = st.t[t] || 0;
+        if (c0 != null && c1 != null && c0 > 0) {
+          const r = (c1 / c0 - 1) * 100;
+          ewS += r; ewC++;
+          if (tw > 0) { num += r * tw; den += tw; }
+        }
+      }
+      sWretDaily[t] = den > 0 ? num / den : (ewC > 0 ? ewS / ewC : 0);
+    }
+
+    const tLast = nDays - 1;
+    const m1 = computeWindowFromSeries(activeIds, stocks, sTurnM, mktTurnM, 1, tLast);
+    const m5 = computeWindowFromSeries(activeIds, stocks, sTurnM, mktTurnM, 5, tLast);
+    const m20 = computeWindowFromSeries(activeIds, stocks, sTurnM, mktTurnM, 20, tLast);
+
+    const ma3 = new Array(nDays);
+    for (let t = 0; t < nDays; t++) {
+      const lo = Math.max(0, t - 2);
+      let s = 0;
+      for (let i = lo; i <= t; i++) s += sShare[i];
+      ma3[t] = s / (t - lo + 1);
+    }
+    const trail = [];
+    for (let t = Math.max(0, nDays - 10); t < nDays; t++) {
+      const slice = t >= 15 ? ma3.slice(0, t + 1) : ma3;
+      const qx = percentileRank(ma3[t], slice);
+      const tm5 = computeWindowFromSeries(activeIds, stocks, sTurnM, mktTurnM, 5, t);
+      const sTerm = (tm5.share_ratio_20d - 1) / 0.45;
+      const pTerm = 0.5 * (tm5.weighted_ret_pct / 6.0) + 0.5 * ((tm5.breadth_pct - 50) / 25.0);
+      const qy = Math.round(100 * Math.tanh(0.60 * sTerm + 0.40 * pTerm) * 10) / 10;
+      trail.push([qx, qy]);
+    }
+    const lastPt = trail[trail.length - 1] || [50, 0];
+    const quadX = lastPt[0], quadY = lastPt[1];
+
+    let scSum = 0, scCnt = 0, invCnt = 0;
+    const ssCurr = [], ssNext = [];
+    for (let k = 0; k < activeIds.length; k++) {
+      const sid = activeIds[k];
+      const g = stocks[sid].g;
+      if (!g) continue;
+      if (g.sc != null) { scSum += g.sc; scCnt++; }
+      if (g.inv) invCnt++;
+      if (g.ch && g.ch.ss) ssCurr.push(sid);
+      if (g.nh && g.nh.ss) ssNext.push(sid);
+    }
+
+    return {
+      id: secDef.id,
+      name: secDef.name,
+      kind: secDef.kind,
+      parent_code: secDef.parent_code || "",
+      parent_name: secDef.parent_name || (secDef.kind === "custom" ? "自訂族群" : ""),
+      description: secDef.description || "",
+      stock_ids: activeIds,
+      count: activeIds.length,
+      m1, m5, m20,
+      quad_x: quadX,
+      quad_y: quadY,
+      quadrant: classifyQuad(quadX, quadY, midX),
+      quad_trail: trail,
+      share_pctile_60d: percentileRank(sShare[tLast], sShare),
+      share_series: sShare.map((x) => Math.round(x * 1000) / 1000),
+      turn_yi_series: sTurnM.map((x) => Math.round(x) / 100),
+      daily_ret_series: sWretDaily.map((x) => Math.round(x * 1000) / 1000),
+      geju_avg_score: scCnt ? Math.round((scSum / scCnt) * 100) / 100 : null,
+      geju_scored_count: scCnt,
+      investable_count: invCnt,
+      sweet_spot_curr_count: ssCurr.length,
+      sweet_spot_next_count: ssNext.length,
+      sweet_spot_curr_ids: ssCurr,
+      sweet_spot_next_ids: ssNext,
+    };
+  }
+
+  function rebuildComputed() {
+    if (!state.raw) return;
+    const { meta, sectors, stocks } = state.raw;
+    const nDays = meta.dates.length;
+    const midX = meta.quad_mid_x || 55;
+
+    let mktTurn;
+    if (state.ex2330 && state.exFin) mktTurn = meta.mkt_turn_exboth_m;
+    else if (state.ex2330) mktTurn = meta.mkt_turn_ex2330_m;
+    else if (state.exFin) mktTurn = meta.mkt_turn_exfin_m;
+    else mktTurn = meta.mkt_turn_m;
+    state.mktTurnM = mktTurn;
+
+    const w = state.horizon;
+    const curSum = mktTurn.slice(Math.max(0, nDays - w)).reduce((a, b) => a + b, 0) / w;
+    const ma20Sum = mktTurn.slice(Math.max(0, nDays - 20)).reduce((a, b) => a + b, 0) / Math.min(20, nDays);
+    state.mktVolRatio20 = ma20Sum > 0 ? curSum / ma20Sum : 1;
+
+    const customDefs = state.customThemes.map((ct) => ({
+      id: ct.id,
+      name: ct.name,
+      kind: "custom",
+      parent_code: "自訂",
+      parent_name: "自訂族群",
+      description: ct.desc || "使用者自訂題材族群",
+      stock_ids: ct.codes,
+    }));
+
+    const useFastPrecomputed = !state.ex2330 && !state.exFin;
+    const out = [];
+    for (const s of sectors) {
+      if (useFastPrecomputed) {
+        out.push(s);
+      } else {
+        const rec = recomputeSectorDynamic(s, stocks, mktTurn, nDays, midX);
+        if (rec) out.push(rec);
+      }
+    }
+    for (const ct of customDefs) {
+      const rec = recomputeSectorDynamic(ct, stocks, mktTurn, nDays, midX);
+      if (rec) out.push(rec);
+    }
+    state.computedSectors = out;
+  }
+
+  function getActiveM(s) {
+    if (state.horizon === 5) return s.m5;
+    if (state.horizon === 20) return s.m20;
+    return s.m1;
+  }
+
+  function getSweetCount(s) {
+    return state.valHorizon === "next" ? s.sweet_spot_next_count : s.sweet_spot_curr_count;
+  }
+
+  function getSweetIds(s) {
+    return state.valHorizon === "next" ? s.sweet_spot_next_ids : s.sweet_spot_curr_ids;
+  }
+
+  function findStockReverseMatch(q) {
+    if (!q || !state.raw) return null;
+    const ql = q.toLowerCase();
+    const stocks = state.raw.stocks;
+    if (/^\d{4}$/.test(q) && stocks[q]) return { id: q, name: stocks[q].n };
+    // Exact name match first
+    for (const [sid, st] of Object.entries(stocks)) {
+      if (st.n.toLowerCase() === ql) return { id: sid, name: st.n };
+    }
+    // Partial 4-digit or name match if >=2 chars
+    if (q.length >= 2) {
+      for (const [sid, st] of Object.entries(stocks)) {
+        if (sid === q || st.n.toLowerCase().includes(ql)) {
+          // Only trigger reverse banner if no sector name directly matches or it's digits
+          if (/^\d+$/.test(q) || !state.computedSectors.some((sec) => sec.name.toLowerCase().includes(ql))) {
+            return { id: sid, name: st.n };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function getTrackSectors(ignoreSearch = false) {
+    let list = state.computedSectors.filter((s) => {
+      if (state.track === "all") return true;
+      return s.kind === state.track;
+    });
+    if (state.minTurnYi > 0) {
+      list = list.filter((s) => (getActiveM(s).avg_turn_yi || 0) >= state.minTurnYi);
+    }
+    if (!ignoreSearch && state.search.trim()) {
+      const q = state.search.trim().toLowerCase();
+      const rev = state.reverseMatchStock;
+      list = list.filter((s) => {
+        if (s.name.toLowerCase().includes(q) || (s.parent_name || "").toLowerCase().includes(q)) return true;
+        if (rev && s.stock_ids.includes(rev.id)) return true;
+        return false;
+      });
+    }
+    return list;
+  }
+
+  function renderHeaderAndKpis() {
+    const m = state.raw.meta;
+    el("btn-vh-curr").textContent = `${m.curr_est_year}E`;
+    el("btn-vh-next").textContent = `${m.next_est_year}E`;
+    el("drawer-vh-lbl").textContent = state.valHorizon === "next" ? `${m.next_est_year}E` : `${m.curr_est_year}E`;
+    const recNote = m.recommended_horizon === "next" ? "12–3月跨年建議下年" : "當年度";
+    el("header-meta").innerHTML = `
+      <span class="meta-pill tabular">收盤日 ${escHtml(m.latest_date)}</span>
+      <span class="meta-pill tabular">格局 ${escHtml(m.geju_ym)} / ${escHtml(m.geju_yq)}（${recNote}）</span>
+      <span class="meta-pill tabular">${m.stock_count.toLocaleString("zh-TW")} 檔・${m.official_count} 細產業＋${m.theme_count} 題材</span>
+    `;
+
+    // Reverse lookup banner
+    const rev = state.reverseMatchStock;
+    const rb = el("reverse-banner");
+    if (rev) {
+      const belonging = state.computedSectors.filter((s) => s.stock_ids.includes(rev.id));
+      const stk = state.raw.stocks[rev.id];
+      const latestC = stk.c[stk.c.length - 1];
+      const g = stk.g;
+      const hEv = getStockHorizonEval(stk);
+      const ssTag = hEv && hEv.ss ? `<span class="badge ss-badge">★ 雙軸甜蜜點</span>` : "";
+      rb.classList.remove("hidden");
+      rb.innerHTML = `
+        <div class="reverse-head">
+          <span>個股反查：<strong>${escHtml(rev.id)} ${escHtml(rev.name)}</strong>（收盤 ${latestC != null ? latestC.toFixed(2) : "—"}・${g && g.sc != null ? `格局均分 ${g.sc.toFixed(2)}` : "未計分"}）${ssTag} — 所屬 ${belonging.length} 個細產業／題材：</span>
+          <a class="geju-link" href="https://manufacturer33.github.io/tw-six-indicators/" target="_blank" rel="noopener">↗ 前往《格局》健診</a>
+        </div>
+        <div class="reverse-tags">
+          ${belonging.length
+            ? belonging.map((b) => `<button class="rev-tag ${b.kind === "theme" ? "theme" : ""}" data-open-sec="${escHtml(b.id)}">${b.kind === "theme" ? "題材" : (b.kind === "custom" ? "自訂" : "官方")}｜${escHtml(b.name)}</button>`).join("")
+            : `<span class="text-muted">目前無所屬細產業（可能被排除台積電／金融股過濾）</span>`}
+        </div>
+      `;
+      rb.querySelectorAll("[data-open-sec]").forEach((btn) => {
+        btn.onclick = () => openDrawer(btn.dataset.openSec);
+      });
+    } else {
+      rb.classList.add("hidden");
+    }
+
+    // KPI Strip
+    const nDays = m.dates.length;
+    const w = state.horizon;
+    const avgTurnYi = state.mktTurnM.slice(Math.max(0, nDays - w)).reduce((a, b) => a + b, 0) / w / 100;
+    const scopeLabel = [state.ex2330 ? "Ex-2330" : "", state.exFin ? "Ex-金融" : ""].filter(Boolean).join(" / ") || "全市場普通股";
+    const list = getTrackSectors(true);
+    const inflowTop = [...list].sort((a, b) => getActiveM(b).share_ratio_20d - getActiveM(a).share_ratio_20d).slice(0, 3);
+    const outflowTop = [...list].sort((a, b) => getActiveM(a).share_ratio_20d - getActiveM(b).share_ratio_20d).slice(0, 3);
+    const resonance = list.filter((s) => getSweetCount(s) > 0 && getActiveM(s).share_ratio_20d >= 1.1 && getActiveM(s).weighted_ret_pct >= 0);
+
+    el("kpi-strip").innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-title"><span>${w === 1 ? "當日" : `${w}日均`}成交值（${scopeLabel}）</span><span class="tabular">去重分母</span></div>
+        <div class="kpi-val tabular">${Math.round(avgTurnYi).toLocaleString("zh-TW")} <span style="font-size:13px;font-weight:600;color:var(--text-muted);">億元</span></div>
+        <div class="kpi-sub tabular">較 20MA 量比 <strong class="${state.mktVolRatio20 >= 1 ? "text-up" : "text-down"}">${state.mktVolRatio20.toFixed(2)}x</strong></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title"><span>🔥 最強吸金族群 Top 3</span><span class="tabular">比重 vs 20MA</span></div>
+        <div class="chip-row">
+          ${inflowTop.map((s) => `<button class="mini-chip inflow tabular" data-open-sec="${escHtml(s.id)}">${escHtml(s.name)} ${getActiveM(s).share_ratio_20d.toFixed(2)}x</button>`).join("") || `<span class="text-muted">無資料</span>`}
+        </div>
+        <div class="kpi-sub">點擊族群開啟成分股明細</div>
+      </div>
+      <div class="kpi-card clickable" id="kpi-sweet-card">
+        <div class="kpi-title"><span>★ 風口 × 格局甜蜜點共振</span><span class="tabular">${state.valHorizon === "next" ? m.next_est_year : m.curr_est_year}E</span></div>
+        <div class="kpi-val tabular" style="color:var(--gold);">${resonance.length} <span style="font-size:13px;font-weight:600;color:var(--text-muted);">個族群</span></div>
+        <div class="kpi-sub">吸金 &ge; 1.1x・正向漲跌・含 ★ 甜蜜點（點此篩選排行）</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title"><span>❄️ 資金退潮警示 Top 3</span><span class="tabular">比重 vs 20MA</span></div>
+        <div class="chip-row">
+          ${outflowTop.map((s) => `<button class="mini-chip outflow tabular" data-open-sec="${escHtml(s.id)}">${escHtml(s.name)} ${getActiveM(s).share_ratio_20d.toFixed(2)}x</button>`).join("") || `<span class="text-muted">無資料</span>`}
+        </div>
+        <div class="kpi-sub">近期成交比重顯著收縮之族群</div>
+      </div>
+    `;
+
+    el("kpi-strip").querySelectorAll("[data-open-sec]").forEach((b) => {
+      b.onclick = () => openDrawer(b.dataset.openSec);
+    });
+    const sk = el("kpi-sweet-card");
+    if (sk) {
+      sk.onclick = () => {
+        state.lbPreset = "sweet";
+        switchTab("leaderboard");
+      };
+    }
+  }
+
+  /* ================= SQUARIFIED TREEMAP ================= */
+  function squarify(items, x, y, w, h) {
+    const rects = [];
+    const totalVal = items.reduce((s, it) => s + it._area, 0);
+    if (totalVal <= 0 || w <= 2 || h <= 2 || !items.length) return rects;
+
+    const scaled = items
+      .filter((it) => it._area > 0)
+      .map((it) => ({ item: it, area: (it._area / totalVal) * w * h }))
+      .sort((a, b) => b.area - a.area);
+
+    function worst(row, side) {
+      if (!row.length || side <= 0) return Infinity;
+      let sum = 0, mx = 0, mn = Infinity;
+      for (const r of row) {
+        sum += r.area;
+        if (r.area > mx) mx = r.area;
+        if (r.area < mn) mn = r.area;
+      }
+      const s2 = side * side;
+      return Math.max((s2 * mx) / (sum * sum), (sum * sum) / (s2 * mn));
+    }
+
+    function layoutRow(row, rx, ry, rw, rh) {
+      const sum = row.reduce((s, r) => s + r.area, 0);
+      if (rw >= rh) {
+        const colW = rh > 0 ? sum / rh : 0;
+        let cy = ry;
+        for (const r of row) {
+          const ch = colW > 0 ? r.area / colW : 0;
+          rects.push({ item: r.item, x: rx, y: cy, w: colW, h: ch });
+          cy += ch;
+        }
+        return { x: rx + colW, y: ry, w: Math.max(0, rw - colW), h: rh };
+      } else {
+        const rowH = rw > 0 ? sum / rw : 0;
+        let cx = rx;
+        for (const r of row) {
+          const cw = rowH > 0 ? r.area / rowH : 0;
+          rects.push({ item: r.item, x: cx, y: ry, w: cw, h: rowH });
+          cx += cw;
+        }
+        return { x: rx, y: ry + rowH, w: rw, h: Math.max(0, rh - rowH) };
+      }
+    }
+
+    let cx = x, cy = y, cw = w, ch = h;
+    let row = [];
+    for (let i = 0; i < scaled.length; i++) {
+      const nxt = scaled[i];
+      const side = Math.min(cw, ch);
+      if (!row.length || worst(row.concat([nxt]), side) <= worst(row, side)) {
+        row.push(nxt);
+      } else {
+        const b = layoutRow(row, cx, cy, cw, ch);
+        cx = b.x; cy = b.y; cw = b.w; ch = b.h;
+        row = [nxt];
+      }
+    }
+    if (row.length) layoutRow(row, cx, cy, cw, ch);
+    return rects;
+  }
+
+  function colorForTile(s) {
+    const m = getActiveM(s);
+    if (state.tmColor === "ret") {
+      const cap = state.horizon === 1 ? 5 : state.horizon === 5 ? 10 : 18;
+      const t = Math.max(-1, Math.min(1, m.weighted_ret_pct / cap));
+      if (Math.abs(t) < 0.04) return { bg: "#e2e8f0", fg: "#1e293b" };
+      if (t > 0) {
+        const r = Math.round(249 - 68 * t);
+        const g = Math.round(224 - 190 * t);
+        const b = Math.round(227 - 185 * t);
+        return { bg: `rgb(${r},${g},${b})`, fg: t > 0.42 ? "#fff" : "#5c1118" };
+      } else {
+        const k = -t;
+        const r = Math.round(220 - 208 * k);
+        const g = Math.round(242 - 135 * k);
+        const b = Math.round(233 - 155 * k);
+        return { bg: `rgb(${r},${g},${b})`, fg: k > 0.42 ? "#fff" : "#0b452d" };
+      }
+    } else {
+      const ratio = m.share_ratio_20d;
+      const t = Math.max(-1, Math.min(1, (ratio - 1) / 0.55));
+      if (Math.abs(t) < 0.06) return { bg: "#e2e8f0", fg: "#1e293b" };
+      if (t > 0) {
+        const r = Math.round(252 - 70 * t);
+        const g = Math.round(226 - 186 * t);
+        const b = Math.round(218 - 176 * t);
+        return { bg: `rgb(${r},${g},${b})`, fg: t > 0.42 ? "#fff" : "#5c1118" };
+      } else {
+        const k = -t;
+        const r = Math.round(223 - 205 * k);
+        const g = Math.round(242 - 132 * k);
+        const b = Math.round(235 - 152 * k);
+        return { bg: `rgb(${r},${g},${b})`, fg: k > 0.42 ? "#fff" : "#0b452d" };
+      }
+    }
+  }
+
+  function renderTreemap() {
+    const wrap = el("treemap-container");
+    const list = getTrackSectors();
+    el("tm-count-badge").textContent = `${list.length} 個族群`;
+    if (!list.length) {
+      wrap.innerHTML = `<div class="empty-box">目前篩選條件下無符合的細產業${state.track === "custom" ? "（請點擊右上「＋ 自訂」建立個人族群）" : ""}</div>`;
+      el("tm-legend").innerHTML = "";
+      return;
+    }
+
+    const W = wrap.clientWidth || 1200;
+    const H = wrap.clientHeight || 580;
+
+    // Limit extreme flat official treemap to top 120 by share for legibility when viewing >150 nodes
+    let displayList = [...list].sort((a, b) => getActiveM(b).share_pct - getActiveM(a).share_pct);
+    let truncatedNote = "";
+    if (displayList.length > 120) {
+      truncatedNote = `（為維持清晰度，顯示成交比重前 120 大／共 ${displayList.length} 個；完整清單請切換至「輪動排行榜」）`;
+      displayList = displayList.slice(0, 120);
+    }
+
+    let html = "";
+    if (state.tmGroup === "grouped") {
+      const grpMap = new Map();
+      for (const s of displayList) {
+        const gName = s.parent_name || "其他";
+        if (!grpMap.has(gName)) grpMap.set(gName, []);
+        grpMap.get(gName).push(Object.assign({ _area: Math.max(getActiveM(s).share_pct, 0.01) }, s));
+      }
+      const groups = [];
+      for (const [gName, items] of grpMap.entries()) {
+        groups.push({ name: gName, items, _area: items.reduce((a, b) => a + b._area, 0) });
+      }
+      const gRects = squarify(groups, 0, 0, W, H);
+      for (const gr of gRects) {
+        if (gr.w < 16 || gr.h < 22) continue;
+        html += `<div class="tm-group" style="left:${gr.x.toFixed(1)}px;top:${gr.y.toFixed(1)}px;width:${gr.w.toFixed(1)}px;height:${gr.h.toFixed(1)}px;">`;
+        const showLabel = gr.w > 48 && gr.h > 36;
+        if (showLabel) {
+          html += `<div class="tm-group-label">${escHtml(gr.item.name)}</div>`;
+        }
+        const padTop = showLabel ? 18 : 0;
+        const inner = squarify(gr.item.items, 0, padTop, gr.w, Math.max(0, gr.h - padTop));
+        html += renderTilesHtml(inner);
+        html += `</div>`;
+      }
+    } else {
+      const flat = displayList.map((s) => Object.assign({ _area: Math.max(getActiveM(s).share_pct, 0.01) }, s));
+      html = renderTilesHtml(squarify(flat, 0, 0, W, H));
+    }
+    wrap.innerHTML = html;
+
+    wrap.querySelectorAll(".tm-tile").forEach((tile) => {
+      const sid = tile.dataset.secId;
+      const sec = state.computedSectors.find((x) => x.id === sid);
+      if (!sec) return;
+      tile.addEventListener("mouseenter", (e) => showSectorTooltip(e, sec));
+      tile.addEventListener("mousemove", moveTooltip);
+      tile.addEventListener("mouseleave", hideTooltip);
+      tile.addEventListener("click", () => openDrawer(sid));
+    });
+
+    if (state.tmColor === "ret") {
+      const cap = state.horizon === 1 ? 5 : state.horizon === 5 ? 10 : 18;
+      el("tm-legend").innerHTML = `
+        <span>加權漲跌幅：</span>
+        <span>-${cap}%</span>
+        <span class="legend-bar" style="background:linear-gradient(90deg,rgb(12,107,78),#e2e8f0,rgb(181,34,42));"></span>
+        <span>+${cap}%</span>
+        <span style="margin-left:10px;"><span class="badge ss-badge">★N</span> 含 N 檔雙軸甜蜜點</span>
+        <span class="text-light">${truncatedNote}</span>
+      `;
+    } else {
+      el("tm-legend").innerHTML = `
+        <span>吸金倍數（比重 vs 20MA）：</span>
+        <span>0.45x</span>
+        <span class="legend-bar" style="background:linear-gradient(90deg,rgb(18,110,83),#e2e8f0,rgb(182,40,42));"></span>
+        <span>1.55x+</span>
+        <span style="margin-left:10px;"><span class="badge ss-badge">★N</span> 含 N 檔雙軸甜蜜點</span>
+        <span class="text-light">${truncatedNote}</span>
+      `;
+    }
+  }
+
+  function renderTilesHtml(rects) {
+    let html = "";
+    for (const r of rects) {
+      if (r.w < 6 || r.h < 6) continue;
+      const s = r.item;
+      const m = getActiveM(s);
+      const col = colorForTile(s);
+      const ssCnt = getSweetCount(s);
+      const showText = r.w >= 46 && r.h >= 30;
+      const showVal = r.w >= 44 && r.h >= 42;
+      const showMeta = r.w >= 104 && r.h >= 78;
+      const showSs = ssCnt > 0 && r.w >= 76 && r.h >= 56;
+      const fSize = r.w >= 130 && r.h >= 85 ? 13 : (r.w >= 82 && r.h >= 54 ? 11.5 : 10);
+      const mainVal = state.tmColor === "ret" ? fmtPct(m.weighted_ret_pct, 2) : `${m.share_ratio_20d.toFixed(2)}x`;
+      const padTopStyle = showSs ? "padding-top:16px;" : "";
+      html += `
+        <div class="tm-tile" data-sec-id="${escHtml(s.id)}"
+             style="left:${r.x.toFixed(1)}px;top:${r.y.toFixed(1)}px;width:${r.w.toFixed(1)}px;height:${r.h.toFixed(1)}px;background:${col.bg};color:${col.fg};${padTopStyle}">
+          ${showSs ? `<span class="tm-ss">★${ssCnt}</span>` : ""}
+          ${showText ? `<div class="tm-name" style="font-size:${fSize}px;">${escHtml(s.name)}</div>` : ""}
+          ${showVal ? `<div class="tm-val tabular" style="font-size:${Math.max(10, fSize - 0.5)}px;">${mainVal}</div>` : ""}
+          ${showMeta ? `<div class="tm-meta tabular">比重 ${m.share_pct.toFixed(2)}%・廣度 ${Math.round(m.breadth_pct)}%</div>` : ""}
+        </div>`;
+    }
+    return html;
+  }
+
+  /* ================= LEADERBOARD ================= */
+  function sparklineSvg(arr, w = 86, h = 24) {
+    const tail = arr.slice(-20);
+    if (tail.length < 2) return "";
+    const mn = Math.min(...tail);
+    const mx = Math.max(...tail);
+    const span = mx - mn || 1;
+    const pts = tail.map((v, i) => {
+      const px = (i / (tail.length - 1)) * (w - 4) + 2;
+      const py = h - 3 - ((v - mn) / span) * (h - 6);
+      return `${px.toFixed(1)},${py.toFixed(1)}`;
+    }).join(" ");
+    const rising = tail[tail.length - 1] >= tail[Math.max(0, tail.length - 5)];
+    const color = rising ? "#c81e2b" : "#0d7a4e";
+    const lastX = w - 2;
+    const lastY = h - 3 - ((tail[tail.length - 1] - mn) / span) * (h - 6);
+    return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">
+      <polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round" />
+      <circle cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="2.2" fill="${color}" />
+    </svg>`;
+  }
+
+  function applyLbPreset(list) {
+    switch (state.lbPreset) {
+      case "surge":
+        return list.filter((s) => {
+          const m = getActiveM(s);
+          return m.share_ratio_20d >= 1.2 && m.weighted_ret_pct > 0 && m.breadth_pct >= 50;
+        });
+      case "sweet":
+        return list.filter((s) => getSweetCount(s) > 0 && getActiveM(s).share_ratio_20d >= 1.0 && getActiveM(s).weighted_ret_pct >= 0);
+      case "breadth":
+        return list.filter((s) => getActiveM(s).breadth_pct >= 70);
+      case "cold_gem":
+        return list.filter((s) => s.quadrant === "COLD_BASE" && getSweetCount(s) > 0);
+      case "outflow":
+        return list.filter((s) => getActiveM(s).share_ratio_20d <= 0.85 || s.quadrant === "OUTFLOW_FADE");
+      default:
+        return list;
+    }
+  }
+
+  function getLeaderboardRows() {
+    let list = getTrackSectors();
+    // Populate parent dropdown options
+    const parents = [...new Set(list.map((s) => s.parent_name).filter(Boolean))].sort();
+    const selP = el("sel-parent-filter");
+    const curP = state.lbParent;
+    selP.innerHTML = `<option value="">全部上層分類（${parents.length}）</option>` +
+      parents.map((p) => `<option value="${escHtml(p)}" ${p === curP ? "selected" : ""}>${escHtml(p)}</option>`).join("");
+    if (curP && parents.includes(curP)) {
+      list = list.filter((s) => s.parent_name === curP);
+    }
+    list = applyLbPreset(list);
+
+    const k = state.lbSortKey;
+    const dir = state.lbSortDir === "asc" ? 1 : -1;
+    list.sort((a, b) => {
+      let va, vb;
+      const ma = getActiveM(a), mb = getActiveM(b);
+      if (k === "name") return a.name.localeCompare(b.name, "zh-Hant") * dir;
+      if (k === "sweet_count") { va = getSweetCount(a); vb = getSweetCount(b); }
+      else if (k === "turn_yi") { va = ma.turn_yi; vb = mb.turn_yi; }
+      else if (k === "share_pct") { va = ma.share_pct; vb = mb.share_pct; }
+      else if (k === "share_ratio_20d") { va = ma.share_ratio_20d; vb = mb.share_ratio_20d; }
+      else if (k === "weighted_ret_pct") { va = ma.weighted_ret_pct; vb = mb.weighted_ret_pct; }
+      else if (k === "breadth_pct") { va = ma.breadth_pct; vb = mb.breadth_pct; }
+      else { va = ma.share_ratio_20d; vb = mb.share_ratio_20d; }
+      return (va - vb) * dir;
+    });
+    return list;
+  }
+
+  function renderLeaderboard() {
+    const rows = getLeaderboardRows();
+    el("lb-count-badge").textContent = `${rows.length} 個族群`;
+    el("lb-table").querySelectorAll("thead th").forEach((th) => {
+      th.classList.toggle("sorted", th.dataset.sort === state.lbSortKey);
+    });
+    const tb = el("lb-tbody");
+    if (!rows.length) {
+      tb.innerHTML = `<tr><td colspan="9" class="empty-box">目前篩選條件下無符合族群</td></tr>`;
+      return;
+    }
+
+    const stocks = state.raw.stocks;
+    tb.innerHTML = rows.map((s, idx) => {
+      const m = getActiveM(s);
+      const qm = QUAD_META[s.quadrant] || QUAD_META.COLD_BASE;
+      const ssCnt = getSweetCount(s);
+      const n = s.count || 1;
+      const upPct = (m.up_count / n) * 100;
+      const flPct = (m.flat_count / n) * 100;
+      const dnPct = (m.down_count / n) * 100;
+      const leadersHtml = (m.leaders || []).map((ld) => {
+        const st = stocks[ld.id];
+        const nm = st ? st.n : ld.id;
+        return `<div><span class="text-muted tabular">${escHtml(ld.id)}</span> <strong>${escHtml(nm)}</strong> <span class="tabular ${retClass(ld.r)}">${fmtPct(ld.r, 1)}</span></div>`;
+      }).join("");
+      const kindCls = s.kind === "theme" ? "theme" : (s.kind === "custom" ? "custom" : "");
+      const kindTxt = s.kind === "theme" ? "題材" : (s.kind === "custom" ? "自訂" : "官方");
+
+      return `<tr data-sec-id="${escHtml(s.id)}">
+        <td class="center tabular text-muted">${idx + 1}</td>
+        <td class="left">
+          <div class="sec-cell-name">${escHtml(s.name)}</div>
+          <div class="sec-cell-sub">
+            <span class="kind-badge ${kindCls}">${kindTxt}</span>
+            <span>${escHtml(s.parent_name)}（${s.count}家）</span>
+            <span class="q-badge ${qm.cls}">${qm.icon} ${qm.label}</span>
+          </div>
+        </td>
+        <td class="tabular">
+          <strong>${fmtYi(m.turn_yi)}</strong> 億
+          <div class="text-muted" style="font-size:11px;">佔 ${m.share_pct.toFixed(2)}%</div>
+        </td>
+        <td class="tabular">
+          <strong class="${m.share_ratio_20d >= 1.1 ? "text-up" : (m.share_ratio_20d <= 0.9 ? "text-down" : "text-flat")}">${m.share_ratio_20d.toFixed(2)}x</strong>
+          <div style="font-size:11px;" class="${m.share_delta_pp > 0 ? "text-up" : (m.share_delta_pp < 0 ? "text-down" : "text-flat")}">${m.share_delta_pp > 0 ? "+" : ""}${m.share_delta_pp.toFixed(2)}%p</div>
+        </td>
+        <td class="tabular">
+          <strong class="${retClass(m.weighted_ret_pct)}">${fmtPct(m.weighted_ret_pct, 2)}</strong>
+          <div style="font-size:11px;" class="${retClass(m.ew_ret_pct)}">等權 ${fmtPct(m.ew_ret_pct, 2)}</div>
+        </td>
+        <td class="center">
+          <div class="breadth-wrap">
+            <div class="breadth-bar">
+              <div class="b-up" style="width:${upPct.toFixed(1)}%"></div>
+              <div class="b-flat" style="width:${flPct.toFixed(1)}%"></div>
+              <div class="b-down" style="width:${dnPct.toFixed(1)}%"></div>
+            </div>
+            <span class="tabular" style="font-size:11px;color:var(--text-muted);">${Math.round(m.breadth_pct)}%（${m.up_count}/${m.down_count}）</span>
+          </div>
+        </td>
+        <td class="center">
+          ${ssCnt > 0 ? `<span class="badge ss-badge tabular">★ ${ssCnt}</span>` : `<span class="text-light">—</span>`}
+          <div class="text-muted tabular" style="font-size:10.5px;margin-top:2px;">投 ${s.investable_count}｜均 ${s.geju_avg_score != null ? s.geju_avg_score.toFixed(2) : "—"}</div>
+        </td>
+        <td class="left"><div class="leader-list">${leadersHtml}</div></td>
+        <td class="center">${sparklineSvg(s.share_series)}</td>
+      </tr>`;
+    }).join("");
+
+    tb.querySelectorAll("tr[data-sec-id]").forEach((tr) => {
+      tr.onclick = () => openDrawer(tr.dataset.secId);
+    });
+  }
+
+  function exportLeaderboardCsv() {
+    const rows = getLeaderboardRows();
+    const w = state.horizon;
+    const hdr = ["排名", "分類軌道", "上層分類", "細產業名稱", "家數", "象限", `${w}D成交值(億)`, "成交比重(%)", "比重增減(%p)", "吸金倍數(vs20MA)", "加權漲跌(%)", "等權漲跌(%)", "上漲廣度(%)", "漲家數", "跌家數", "雙軸甜蜜點數", "值得投資數", "格局均分"];
+    const lines = [hdr.join(",")];
+    rows.forEach((s, idx) => {
+      const m = getActiveM(s);
+      const qm = QUAD_META[s.quadrant] || QUAD_META.COLD_BASE;
+      const vals = [
+        idx + 1, s.kind, s.parent_name, s.name, s.count, qm.label,
+        m.turn_yi, m.share_pct, m.share_delta_pp, m.share_ratio_20d,
+        m.weighted_ret_pct, m.ew_ret_pct, m.breadth_pct, m.up_count, m.down_count,
+        getSweetCount(s), s.investable_count, s.geju_avg_score != null ? s.geju_avg_score : "",
+      ].map((v) => `"${String(v).replace(/"/g, '""')}"`);
+      lines.push(vals.join(","));
+    });
+    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `tw_sector_flow_${state.track}_${w}d_${state.raw.meta.latest_date}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  /* ================= QUADRANT & TREND CHARTS ================= */
+  function ensureDefaultCompare() {
+    const valid = state.compareIds.filter((id) => state.computedSectors.some((s) => s.id === id));
+    if (valid.length) {
+      state.compareIds = valid;
+      return;
+    }
+    const list = getTrackSectors(true);
+    state.compareIds = [...list]
+      .sort((a, b) => b.m5.share_ratio_20d - a.m5.share_ratio_20d)
+      .slice(0, 3)
+      .map((s) => s.id);
+  }
+
+  function toggleCompare(secId) {
+    const idx = state.compareIds.indexOf(secId);
+    if (idx >= 0) {
+      state.compareIds.splice(idx, 1);
+    } else {
+      if (state.compareIds.length >= 5) state.compareIds.shift();
+      state.compareIds.push(secId);
+    }
+    renderQuadrantView();
+  }
+
+  function renderQuadrantView() {
+    ensureDefaultCompare();
+    const box = el("quad-chart-box");
+    const midX = state.raw.meta.quad_mid_x || 55;
+    let list = getTrackSectors();
+    if (state.quadFilter !== "all") list = list.filter((s) => s.quadrant === state.quadFilter);
+    if (state.quadSweetOnly) list = list.filter((s) => getSweetCount(s) > 0);
+    // Keep chart readable for 496 official nodes: top 90 by share + selected compareIds
+    const cmpSet = new Set(state.compareIds);
+    if (list.length > 90) {
+      const sorted = [...list].sort((a, b) => b.m5.share_pct - a.m5.share_pct);
+      const keep = new Set(sorted.slice(0, 90).map((x) => x.id));
+      state.compareIds.forEach((id) => keep.add(id));
+      list = list.filter((s) => keep.has(s.id));
+    }
+
+    const W = 1040, H = 500;
+    const padL = 58, padR = 26, padT = 30, padB = 46;
+    const pw = W - padL - padR, ph = H - padT - padB;
+    const sx = (x) => padL + (Math.max(0, Math.min(100, x)) / 100) * pw;
+    const sy = (y) => padT + ((100 - Math.max(-100, Math.min(100, y))) / 200) * ph;
+
+    const mx = sx(midX), my = sy(0);
+    let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+    // Quadrant backgrounds
+    svg += `<rect x="${padL}" y="${padT}" width="${mx - padL}" height="${my - padT}" fill="#fef2f2" opacity="0.55"/>`;
+    svg += `<rect x="${mx}" y="${padT}" width="${W - padR - mx}" height="${my - padT}" fill="#fff7ed" opacity="0.65"/>`;
+    svg += `<rect x="${mx}" y="${my}" width="${W - padR - mx}" height="${H - padB - my}" fill="#ecfdf5" opacity="0.55"/>`;
+    svg += `<rect x="${padL}" y="${my}" width="${mx - padL}" height="${H - padB - my}" fill="#f1f5f9" opacity="0.65"/>`;
+
+    // Grid & axes
+    for (const gx of [0, 25, 50, 75, 100]) {
+      const px = sx(gx);
+      svg += `<line x1="${px}" y1="${padT}" x2="${px}" y2="${H - padB}" stroke="#cbd5e1" stroke-width="0.7" stroke-dasharray="3,4"/>`;
+      svg += `<text x="${px}" y="${H - padB + 16}" text-anchor="middle" font-size="11" fill="#64748b">${gx}%</text>`;
+    }
+    for (const gy of [-100, -50, 0, 50, 100]) {
+      const py = sy(gy);
+      svg += `<line x1="${padL}" y1="${py}" x2="${W - padR}" y2="${py}" stroke="#cbd5e1" stroke-width="0.7" stroke-dasharray="3,4"/>`;
+      svg += `<text x="${padL - 8}" y="${py + 4}" text-anchor="end" font-size="11" fill="#64748b">${gy > 0 ? "+" : ""}${gy}</text>`;
+    }
+    svg += `<line x1="${mx}" y1="${padT}" x2="${mx}" y2="${H - padB}" stroke="#475569" stroke-width="1.3" stroke-dasharray="5,4"/>`;
+    svg += `<line x1="${padL}" y1="${my}" x2="${W - padR}" y2="${my}" stroke="#475569" stroke-width="1.3" stroke-dasharray="5,4"/>`;
+
+    // Quadrant labels
+    svg += `<text x="${padL + 10}" y="${padT + 20}" font-size="13" font-weight="700" fill="#b91c1c">🚀 吸金起漲（低水位 × 轉強流入）</text>`;
+    svg += `<text x="${W - padR - 10}" y="${padT + 20}" text-anchor="end" font-size="13" font-weight="700" fill="#c2410c">🔥 擁擠過熱（高水位 × 強勢吸金）</text>`;
+    svg += `<text x="${W - padR - 10}" y="${H - padB - 10}" text-anchor="end" font-size="13" font-weight="700" fill="#047857">🍂 資金退潮（高水位 × 動能轉弱）</text>`;
+    svg += `<text x="${padL + 10}" y="${H - padB - 10}" font-size="13" font-weight="700" fill="#475569">💎 冷門築底（低水位 × 尚未發動）</text>`;
+
+    // Axis titles
+    svg += `<text x="${padL + pw / 2}" y="${H - 10}" text-anchor="middle" font-size="12" font-weight="600" fill="#334155">資金擁擠水位（3日平滑比重近 60 日百分位，中線 ${midX}%） →</text>`;
+    svg += `<text x="16" y="${padT + ph / 2}" text-anchor="middle" font-size="12" font-weight="600" fill="#334155" transform="rotate(-90 16 ${padT + ph / 2})">短期吸金 × 動能綜合分數 →</text>`;
+
+    // Trails for compared sectors
+    state.compareIds.forEach((cid, ci) => {
+      const sec = state.computedSectors.find((x) => x.id === cid);
+      if (!sec || !sec.quad_trail || sec.quad_trail.length < 2) return;
+      const col = COMPARE_COLORS[ci % COMPARE_COLORS.length];
+      const pts = sec.quad_trail.map((p) => `${sx(p[0]).toFixed(1)},${sy(p[1]).toFixed(1)}`).join(" ");
+      svg += `<polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2.4" opacity="0.85" stroke-linecap="round" stroke-linejoin="round"/>`;
+      sec.quad_trail.slice(0, -1).forEach((p, idx) => {
+        svg += `<circle cx="${sx(p[0]).toFixed(1)}" cy="${sy(p[1]).toFixed(1)}" r="${2 + idx * 0.22}" fill="${col}" opacity="${(0.25 + idx * 0.06).toFixed(2)}"/>`;
+      });
+    });
+
+    // Bubbles (prioritize selected compare sectors for label placement)
+    const maxShare = Math.max(...list.map((s) => s.m5.share_pct), 0.5);
+    const ordered = [...list].sort((a, b) => (cmpSet.has(b.id) ? 1 : 0) - (cmpSet.has(a.id) ? 1 : 0) || (b.m5.share_pct - a.m5.share_pct));
+    const placedLabels = [];
+    const circleParts = [];
+    const labelParts = [];
+    ordered.forEach((s) => {
+      const cx = sx(s.quad_x), cy = sy(s.quad_y);
+      const r = Math.max(5.5, Math.min(22, 5 + Math.sqrt(s.m5.share_pct / maxShare) * 17));
+      const isCmp = cmpSet.has(s.id);
+      const cmpIdx = state.compareIds.indexOf(s.id);
+      const qm = QUAD_META[s.quadrant] || QUAD_META.COLD_BASE;
+      const fillCol = isCmp ? COMPARE_COLORS[cmpIdx % COMPARE_COLORS.length] : qm.color;
+      const hasSs = getSweetCount(s) > 0;
+      const strokeCol = hasSs ? "#d97706" : "#fff";
+      const strokeW = hasSs ? 2.6 : 1.3;
+      const fillOp = isCmp ? 0.92 : 0.62;
+      circleParts.push(`<g class="q-bubble" data-sec-id="${escHtml(s.id)}" style="cursor:pointer;">
+        <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="${fillCol}" fill-opacity="${fillOp}" stroke="${strokeCol}" stroke-width="${strokeW}"/>
+      </g>`);
+      if (isCmp || r >= 11.5) {
+        const lx = cx;
+        const ly = cy - r - 4;
+        const collides = placedLabels.some((p) => Math.abs(lx - p.x) < 64 && Math.abs(ly - p.y) < 15);
+        if (isCmp || !collides) {
+          if (!collides) placedLabels.push({ x: lx, y: ly });
+          labelParts.push(`<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" font-size="${isCmp ? 11.5 : 10}" font-weight="${isCmp ? 800 : 600}" fill="#0f172a" style="pointer-events:none;">${escHtml(s.name)}</text>`);
+        }
+      }
+    });
+    svg += circleParts.join("") + labelParts.join("");
+
+    svg += `</svg>`;
+    box.innerHTML = svg;
+
+    box.querySelectorAll(".q-bubble").forEach((g) => {
+      const sid = g.dataset.secId;
+      const sec = state.computedSectors.find((x) => x.id === sid);
+      if (!sec) return;
+      g.addEventListener("mouseenter", (e) => showSectorTooltip(e, sec, true));
+      g.addEventListener("mousemove", moveTooltip);
+      g.addEventListener("mouseleave", hideTooltip);
+      g.addEventListener("click", () => toggleCompare(sid));
+    });
+
+    renderCompareTray();
+    renderTrendChart();
+  }
+
+  function renderCompareTray() {
+    const tray = el("compare-tray");
+    if (!state.compareIds.length) {
+      tray.innerHTML = `<span class="text-muted" style="font-size:12px;">點擊上方四象限氣泡加入比較（最多 5 個族群）。</span>`;
+      return;
+    }
+    tray.innerHTML = `<span class="ctrl-label">已選軌跡（${state.compareIds.length}/5）：</span>` +
+      state.compareIds.map((id, i) => {
+        const s = state.computedSectors.find((x) => x.id === id);
+        if (!s) return "";
+        const col = COMPARE_COLORS[i % COMPARE_COLORS.length];
+        return `<span class="tray-chip">
+          <span class="tray-dot" style="background:${col};"></span>
+          <span style="cursor:pointer;" data-open-sec="${escHtml(id)}">${escHtml(s.name)}</span>
+          <button class="tray-x" data-rm="${escHtml(id)}" title="移除">×</button>
+        </span>`;
+      }).join("");
+    tray.querySelectorAll("[data-rm]").forEach((b) => {
+      b.onclick = () => toggleCompare(b.dataset.rm);
+    });
+    tray.querySelectorAll("[data-open-sec]").forEach((sp) => {
+      sp.onclick = () => openDrawer(sp.dataset.openSec);
+    });
+  }
+
+  function renderTrendChart() {
+    const box = el("trend-chart-box");
+    const ids = state.compareIds.filter((id) => state.computedSectors.some((s) => s.id === id));
+    if (!ids.length) {
+      box.innerHTML = `<div class="empty-box">請於上方四象限點選至少 1 個族群以繪製歷史走勢</div>`;
+      return;
+    }
+    const dates = state.raw.meta.dates;
+    const totalLen = dates.length;
+    const nDays = Math.min(state.trendDays, totalLen);
+    const startIdx = totalLen - nDays;
+    const sliceDates = dates.slice(startIdx);
+
+    const seriesList = ids.map((id, i) => {
+      const s = state.computedSectors.find((x) => x.id === id);
+      const col = COMPARE_COLORS[i % COMPARE_COLORS.length];
+      let vals;
+      if (state.trendMetric === "share") {
+        vals = s.share_series.slice(startIdx);
+      } else {
+        vals = [0];
+        let nav = 100;
+        for (let k = startIdx + 1; k < totalLen; k++) {
+          nav *= 1 + (s.daily_ret_series[k] || 0) / 100;
+          vals.push(Math.round((nav - 100) * 100) / 100);
+        }
+      }
+      return { sec: s, col, vals };
+    });
+
+    let allVals = [];
+    seriesList.forEach((sr) => allVals.push(...sr.vals));
+    let mn = Math.min(...allVals), mx = Math.max(...allVals);
+    if (state.trendMetric === "share") mn = Math.max(0, mn * 0.9);
+    if (mx - mn < 0.01) { mx += 1; mn -= 1; }
+    else { const pad = (mx - mn) * 0.08; mx += pad; mn -= pad; }
+
+    const W = 1040, H = 310;
+    const padL = 56, padR = 26, padT = 22, padB = 34;
+    const pw = W - padL - padR, ph = H - padT - padB;
+    const sx = (i) => padL + (i / Math.max(1, nDays - 1)) * pw;
+    const sy = (v) => padT + ((mx - v) / (mx - mn)) * ph;
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" id="trend-svg">`;
+    for (let g = 0; g <= 4; g++) {
+      const val = mn + ((mx - mn) * g) / 4;
+      const py = sy(val);
+      svg += `<line x1="${padL}" y1="${py.toFixed(1)}" x2="${W - padR}" y2="${py.toFixed(1)}" stroke="#e2e8f0" stroke-width="1"/>`;
+      svg += `<text x="${padL - 8}" y="${(py + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="#64748b">${val.toFixed(state.trendMetric === "share" ? 2 : 1)}%</text>`;
+    }
+    if (state.trendMetric === "cumret" && mn < 0 && mx > 0) {
+      svg += `<line x1="${padL}" y1="${sy(0).toFixed(1)}" x2="${W - padR}" y2="${sy(0).toFixed(1)}" stroke="#475569" stroke-width="1" stroke-dasharray="4,3"/>`;
+    }
+    const tickStep = Math.max(1, Math.floor((nDays - 1) / 6));
+    for (let i = 0; i < nDays; i += tickStep) {
+      svg += `<text x="${sx(i).toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="10.5" fill="#64748b">${sliceDates[i].slice(5)}</text>`;
+    }
+    seriesList.forEach((sr) => {
+      const pts = sr.vals.map((v, i) => `${sx(i).toFixed(1)},${sy(v).toFixed(1)}`).join(" ");
+      svg += `<polyline points="${pts}" fill="none" stroke="${sr.col}" stroke-width="2.2" stroke-linejoin="round"/>`;
+      const lastV = sr.vals[sr.vals.length - 1];
+      svg += `<circle cx="${sx(nDays - 1).toFixed(1)}" cy="${sy(lastV).toFixed(1)}" r="3.5" fill="${sr.col}"/>`;
+    });
+    svg += `<line id="trend-cross" x1="0" y1="${padT}" x2="0" y2="${H - padB}" stroke="#334155" stroke-width="1" stroke-dasharray="3,3" visibility="hidden"/>`;
+    svg += `<rect id="trend-hit" x="${padL}" y="${padT}" width="${pw}" height="${ph}" fill="transparent" style="cursor:crosshair;"/>`;
+    svg += `</svg>`;
+    box.innerHTML = svg;
+
+    const hit = box.querySelector("#trend-hit");
+    const cross = box.querySelector("#trend-cross");
+    hit.addEventListener("mousemove", (e) => {
+      const svgEl = box.querySelector("#trend-svg");
+      const rect = svgEl.getBoundingClientRect();
+      const relX = ((e.clientX - rect.left) / rect.width) * W;
+      const idx = Math.max(0, Math.min(nDays - 1, Math.round(((relX - padL) / pw) * (nDays - 1))));
+      cross.setAttribute("x1", sx(idx));
+      cross.setAttribute("x2", sx(idx));
+      cross.setAttribute("visibility", "visible");
+      const tip = el("floating-tip");
+      tip.innerHTML = `<div class="tip-title">${escHtml(sliceDates[idx])}</div>` +
+        seriesList.map((sr) => `<div class="tip-row"><span class="tip-k" style="color:${sr.col};">● ${escHtml(sr.sec.name)}</span><span class="tip-v">${sr.vals[idx].toFixed(2)}%</span></div>`).join("");
+      tip.classList.remove("hidden");
+      moveTooltip(e);
+    });
+    hit.addEventListener("mouseleave", () => {
+      cross.setAttribute("visibility", "hidden");
+      hideTooltip();
+    });
+  }
+
+  /* ================= DRAWER (CONSTITUENT DRILL-DOWN) ================= */
+  function openDrawer(secId) {
+    const sec = state.computedSectors.find((s) => s.id === secId);
+    if (!sec) return;
+    state.drawerSectorId = secId;
+    el("drawer-backdrop").classList.remove("hidden");
+    renderDrawer(sec);
+  }
+
+  function closeDrawer() {
+    state.drawerSectorId = null;
+    el("drawer-backdrop").classList.add("hidden");
+  }
+
+  function renderDrawerComboChart(sec) {
+    const box = el("drawer-chart-box");
+    const dates = state.raw.meta.dates;
+    const nDays = dates.length;
+    const shares = sec.share_series;
+    const navs = [0];
+    let nav = 100;
+    for (let i = 1; i < nDays; i++) {
+      nav *= 1 + (sec.daily_ret_series[i] || 0) / 100;
+      navs.push((nav - 100));
+    }
+    const maxSh = Math.max(...shares, 0.1) * 1.15;
+    let mnR = Math.min(...navs), mxR = Math.max(...navs);
+    if (mxR - mnR < 1) { mxR += 1; mnR -= 1; } else { const p = (mxR - mnR) * 0.12; mxR += p; mnR -= p; }
+
+    const W = 880, H = 200;
+    const padL = 48, padR = 48, padT = 16, padB = 26;
+    const pw = W - padL - padR, ph = H - padT - padB;
+    const bw = pw / nDays;
+    const sx = (i) => padL + i * bw + bw / 2;
+    const sySh = (v) => padT + ph - (v / maxSh) * ph;
+    const syR = (v) => padT + ((mxR - v) / (mxR - mnR)) * ph;
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+    for (let i = 0; i < nDays; i++) {
+      const y = sySh(shares[i]);
+      const h = Math.max(0, padT + ph - y);
+      svg += `<rect x="${(padL + i * bw + 1).toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1.5, bw - 2).toFixed(1)}" height="${h.toFixed(1)}" fill="#cbd5e1" opacity="0.85"/>`;
+    }
+    const pts = navs.map((v, i) => `${sx(i).toFixed(1)},${syR(v).toFixed(1)}`).join(" ");
+    svg += `<polyline points="${pts}" fill="none" stroke="#c81e2b" stroke-width="2.1" stroke-linejoin="round"/>`;
+    svg += `<text x="${padL - 6}" y="${padT + 9}" text-anchor="end" font-size="10" fill="#64748b">${maxSh.toFixed(2)}%</text>`;
+    svg += `<text x="${padL - 6}" y="${padT + ph}" text-anchor="end" font-size="10" fill="#64748b">0%</text>`;
+    svg += `<text x="${W - padR + 6}" y="${padT + 9}" font-size="10" fill="#c81e2b">${mxR > 0 ? "+" : ""}${mxR.toFixed(1)}%</text>`;
+    svg += `<text x="${W - padR + 6}" y="${padT + ph}" font-size="10" fill="#c81e2b">${mnR > 0 ? "+" : ""}${mnR.toFixed(1)}%</text>`;
+    const step = Math.max(1, Math.floor((nDays - 1) / 5));
+    for (let i = 0; i < nDays; i += step) {
+      svg += `<text x="${sx(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="#64748b">${dates[i].slice(5)}</text>`;
+    }
+    svg += `</svg>`;
+    box.innerHTML = svg;
+  }
+
+  function renderDrawer(sec) {
+    const m = getActiveM(sec);
+    const qm = QUAD_META[sec.quadrant] || QUAD_META.COLD_BASE;
+    const ssCnt = getSweetCount(sec);
+    el("drawer-title").innerHTML = `${escHtml(sec.name)} <span class="q-badge ${qm.cls}" style="vertical-align:middle;margin-left:6px;">${qm.icon} ${qm.label}</span>`;
+    el("drawer-desc").textContent = `${sec.parent_name}・共 ${sec.count} 檔成分股｜${sec.description || ""}`;
+    el("drawer-kpis").innerHTML = `
+      <div class="d-kpi"><div class="d-kpi-k">${state.horizon}D 成交值</div><div class="d-kpi-v tabular">${fmtYi(m.turn_yi)} 億</div></div>
+      <div class="d-kpi"><div class="d-kpi-k">佔全市場比重</div><div class="d-kpi-v tabular">${m.share_pct.toFixed(2)}%</div></div>
+      <div class="d-kpi"><div class="d-kpi-k">吸金倍數 vs20MA</div><div class="d-kpi-v tabular ${m.share_ratio_20d >= 1 ? "text-up" : "text-down"}">${m.share_ratio_20d.toFixed(2)}x</div></div>
+      <div class="d-kpi"><div class="d-kpi-k">加權漲跌 / 廣度</div><div class="d-kpi-v tabular ${retClass(m.weighted_ret_pct)}">${fmtPct(m.weighted_ret_pct, 2)} <span style="font-size:11px;color:var(--text-muted);">${Math.round(m.breadth_pct)}%</span></div></div>
+      <div class="d-kpi"><div class="d-kpi-k">★ 雙軸甜蜜點</div><div class="d-kpi-v tabular" style="color:var(--gold);">${ssCnt} 檔</div></div>
+      <div class="d-kpi"><div class="d-kpi-k">格局均分 / 投</div><div class="d-kpi-v tabular">${sec.geju_avg_score != null ? sec.geju_avg_score.toFixed(2) : "—"} <span style="font-size:11px;color:var(--text-muted);">(${sec.investable_count})</span></div></div>
+    `;
+    renderDrawerComboChart(sec);
+
+    const stocks = state.raw.stocks;
+    const nDays = state.raw.meta.dates.length;
+    const tLast = nDays - 1;
+    const secTurnW = Math.max(0.01, m.turn_yi);
+    const w = state.horizon;
+
+    let rows = sec.stock_ids.map((sid) => {
+      const st = stocks[sid];
+      const cs = st.c, ts = st.t;
+      const close = cs[tLast];
+      const retOf = (days) => {
+        const b = Math.max(0, tLast - days);
+        return close != null && cs[b] != null && cs[b] > 0 ? (close / cs[b] - 1) * 100 : null;
+      };
+      let tW = 0, t20 = 0;
+      for (let i = Math.max(0, tLast - w + 1); i <= tLast; i++) tW += ts[i] || 0;
+      for (let i = Math.max(0, tLast - 19); i <= tLast; i++) t20 += ts[i] || 0;
+      const rvol = t20 > 0 ? (tW / w) / (t20 / Math.min(20, nDays)) : 0;
+      const turnYi = tW / 100;
+      const g = st.g;
+      const hEv = getStockHorizonEval(st);
+      return {
+        id: sid,
+        name: st.n,
+        market: st.m,
+        close,
+        r1: retOf(1),
+        r5: retOf(5),
+        r20: retOf(20),
+        turn_yi: turnYi,
+        share_in_sec: (turnYi / secTurnW) * 100,
+        rvol,
+        score: g && g.sc != null ? g.sc : null,
+        inv: g ? g.inv : false,
+        zone: hEv ? hEv.z : "NA",
+        dist_l: hEv ? hEv.dl : null,
+        ss: hEv ? hEv.ss : false,
+        l: hEv ? hEv.l : null,
+        m: hEv ? hEv.m : null,
+        h: hEv ? hEv.h : null,
+      };
+    });
+
+    if (state.drawerFilter === "sweet") rows = rows.filter((r) => r.ss);
+    else if (state.drawerFilter === "inv") rows = rows.filter((r) => r.inv);
+
+    const dk = state.drawerSortKey;
+    const ddir = state.drawerSortDir === "asc" ? 1 : -1;
+    rows.sort((a, b) => {
+      if (dk === "id") return a.id.localeCompare(b.id) * ddir;
+      const va = a[dk] == null ? -999999 : a[dk];
+      const vb = b[dk] == null ? -999999 : b[dk];
+      return (va - vb) * ddir;
+    });
+
+    el("drawer-stock-count").textContent = `顯示 ${rows.length} / ${sec.count} 檔`;
+    el("drawer-table").querySelectorAll("thead th").forEach((th) => {
+      th.classList.toggle("sorted", th.dataset.dsort === dk);
+    });
+    el("drawer-tbody").innerHTML = rows.length ? rows.map((r) => {
+      const zShort = ZONE_SHORT[r.zone] || "不適用";
+      const zTxt = r.dist_l != null && (r.zone === "EXTREME_LOW" || r.zone === "BELOW_L" || r.zone === "L_TO_MID")
+        ? `${zShort} ${r.dist_l > 0 ? "+" : ""}${r.dist_l.toFixed(1)}%`
+        : zShort;
+      const rangeTxt = r.l != null ? `${Math.round(r.l)} / ${Math.round(r.m)} / ${Math.round(r.h)}` : "—";
+      return `<tr>
+        <td class="left">
+          <strong class="tabular">${escHtml(r.id)}</strong> ${escHtml(r.name)}
+          ${r.ss ? `<span class="badge ss-badge" style="margin-left:3px;">★</span>` : ""}
+          ${(!r.ss && r.inv) ? `<span class="badge inv-badge" style="margin-left:3px;">投</span>` : ""}
+        </td>
+        <td class="tabular">${r.close != null ? r.close.toFixed(2) : "—"}</td>
+        <td class="tabular ${r.r1 != null ? retClass(r.r1) : ""}">${r.r1 != null ? fmtPct(r.r1, 2) : "—"}</td>
+        <td class="tabular ${r.r5 != null ? retClass(r.r5) : ""}">${r.r5 != null ? fmtPct(r.r5, 2) : "—"}</td>
+        <td class="tabular ${r.r20 != null ? retClass(r.r20) : ""}">${r.r20 != null ? fmtPct(r.r20, 2) : "—"}</td>
+        <td class="tabular"><strong>${fmtYi(r.turn_yi)}</strong><div class="text-muted" style="font-size:10.5px;">佔 ${r.share_in_sec.toFixed(1)}%</div></td>
+        <td class="tabular">${r.rvol.toFixed(2)}x</td>
+        <td class="center tabular">${r.score != null ? `<strong>${r.score.toFixed(2)}</strong>` : "—"}</td>
+        <td class="center"><span class="zone-pill zone-${escHtml(r.zone)}">${escHtml(zTxt)}</span></td>
+        <td class="center tabular text-muted" style="font-size:11.5px;">${rangeTxt}</td>
+        <td class="center"><a class="geju-link" href="https://manufacturer33.github.io/tw-six-indicators/" target="_blank" rel="noopener">↗ 健診</a></td>
+      </tr>`;
+    }).join("") : `<tr><td colspan="11" class="empty-box">目前篩選條件下無符合成分股</td></tr>`;
+
+    el("drawer-add-compare").onclick = () => {
+      if (!state.compareIds.includes(sec.id)) toggleCompare(sec.id);
+      closeDrawer();
+      switchTab("quadrant");
+    };
+  }
+
+  /* ================= GLOSSARY ================= */
+  function renderGlossary() {
+    const q = (el("glossary-search").value || "").trim().toLowerCase();
+    const items = q
+      ? GLOSSARY_ITEMS.filter((g) => g.title.toLowerCase().includes(q) || g.body.toLowerCase().includes(q))
+      : GLOSSARY_ITEMS;
+    el("glossary-grid").innerHTML = items.map((g) => `
+      <div class="gl-card">
+        <h4>${escHtml(g.title)}</h4>
+        <p>${escHtml(g.body)}</p>
+      </div>
+    `).join("") + (!q ? `
+      <div class="gl-card">
+        <h4>五色現價位置膠囊實物圖例</h4>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+          <span class="zone-pill zone-EXTREME_LOW">遠低於L -25.0%</span>
+          <span class="zone-pill zone-BELOW_L">低於L -8.0%</span>
+          <span class="zone-pill zone-L_TO_MID">L～中線 +6.2%</span>
+          <span class="zone-pill zone-MID_TO_H">中線～H</span>
+          <span class="zone-pill zone-RERATING_OR_HOT">超過H</span>
+          <span class="badge ss-badge">★ 雙軸甜蜜點</span>
+        </div>
+      </div>` : "");
+  }
+
+  /* ================= TOOLTIP ================= */
+  function showSectorTooltip(e, s, isQuad = false) {
+    const m = isQuad ? s.m5 : getActiveM(s);
+    const qm = QUAD_META[s.quadrant] || QUAD_META.COLD_BASE;
+    const tip = el("floating-tip");
+    tip.innerHTML = `
+      <div class="tip-title">${escHtml(s.name)}</div>
+      <div class="tip-row"><span class="tip-k">分類 / 象限</span><span class="tip-v">${escHtml(s.parent_name)}・${qm.icon}${qm.label}</span></div>
+      <div class="tip-row"><span class="tip-k">${isQuad ? "5D " : `${state.horizon}D `}成交值 / 比重</span><span class="tip-v">${fmtYi(m.turn_yi)} 億 (${m.share_pct.toFixed(2)}%)</span></div>
+      <div class="tip-row"><span class="tip-k">吸金倍數 vs 20MA</span><span class="tip-v">${m.share_ratio_20d.toFixed(2)}x (${m.share_delta_pp > 0 ? "+" : ""}${m.share_delta_pp.toFixed(2)}%p)</span></div>
+      <div class="tip-row"><span class="tip-k">加權 / 等權報酬</span><span class="tip-v">${fmtPct(m.weighted_ret_pct, 2)} / ${fmtPct(m.ew_ret_pct, 2)}</span></div>
+      <div class="tip-row"><span class="tip-k">上漲廣度</span><span class="tip-v">${Math.round(m.breadth_pct)}%（${m.up_count}漲/${m.down_count}跌）</span></div>
+      <div class="tip-row"><span class="tip-k">★ 格局甜蜜點</span><span class="tip-v">${getSweetCount(s)} 檔（均分 ${s.geju_avg_score != null ? s.geju_avg_score.toFixed(2) : "—"}）</span></div>
+      <div style="font-size:10.5px;color:#94a3b8;margin-top:4px;">${isQuad ? "點擊氣泡加入／移除下方軌跡比較" : "點擊區塊展開成分股明細"}</div>
+    `;
+    tip.classList.remove("hidden");
+    moveTooltip(e);
+  }
+
+  function moveTooltip(e) {
+    const tip = el("floating-tip");
+    const pad = 14;
+    let x = e.clientX + pad, y = e.clientY + pad;
+    const tw = tip.offsetWidth || 260, th = tip.offsetHeight || 140;
+    if (x + tw > window.innerWidth - 10) x = e.clientX - tw - pad;
+    if (y + th > window.innerHeight - 10) y = e.clientY - th - pad;
+    tip.style.left = `${Math.max(8, x)}px`;
+    tip.style.top = `${Math.max(8, y)}px`;
+  }
+
+  function hideTooltip() {
+    el("floating-tip").classList.add("hidden");
+  }
+
+  /* ================= CUSTOM THEME MODAL ================= */
+  function openCustomModal() {
+    el("custom-modal-backdrop").classList.remove("hidden");
+    renderCustomList();
+  }
+
+  function renderCustomList() {
+    const box = el("cm-list");
+    if (!state.customThemes.length) {
+      box.innerHTML = `<div class="text-muted" style="font-size:12.5px;">尚未建立自訂族群。</div>`;
+      return;
+    }
+    box.innerHTML = state.customThemes.map((ct) => `
+      <div class="custom-item">
+        <div>
+          <strong>${escHtml(ct.name)}</strong> <span class="kind-badge custom">${ct.codes.length} 檔</span>
+          <div class="text-muted tabular" style="font-size:11.5px;">${escHtml(ct.codes.slice(0, 12).join(", "))}${ct.codes.length > 12 ? " …" : ""}</div>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="btn" data-edit="${escHtml(ct.id)}">編輯</button>
+          <button class="btn btn-danger" data-del="${escHtml(ct.id)}">刪除</button>
+        </div>
+      </div>
+    `).join("");
+    box.querySelectorAll("[data-edit]").forEach((b) => {
+      b.onclick = () => {
+        const ct = state.customThemes.find((x) => x.id === b.dataset.edit);
+        if (!ct) return;
+        el("cm-id").value = ct.id;
+        el("cm-name").value = ct.name;
+        el("cm-desc").value = ct.desc || "";
+        el("cm-codes").value = ct.codes.join(", ");
+      };
+    });
+    box.querySelectorAll("[data-del]").forEach((b) => {
+      b.onclick = () => {
+        state.customThemes = state.customThemes.filter((x) => x.id !== b.dataset.del);
+        saveCustomThemes();
+        rebuildComputed();
+        renderCustomList();
+        renderAll();
+      };
+    });
+  }
+
+  /* ================= RENDER COORDINATOR & EVENTS ================= */
+  function switchTab(tab) {
+    state.activeTab = tab;
+    document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+    ["treemap", "leaderboard", "quadrant", "glossary"].forEach((t) => {
+      el(`view-${t}`).classList.toggle("hidden", t !== tab);
+    });
+    renderAll();
+  }
+
+  function renderAll() {
+    if (!state.raw) return;
+    state.reverseMatchStock = findStockReverseMatch(state.search.trim());
+    el("btn-clear-search").classList.toggle("hidden", !state.search);
+    document.querySelectorAll("#track-seg .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.track === state.track));
+    document.querySelectorAll("#horizon-seg .seg-btn").forEach((b) => b.classList.toggle("active", Number(b.dataset.horizon) === state.horizon));
+    document.querySelectorAll("#val-horizon-seg .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.vh === state.valHorizon));
+    document.querySelectorAll("#preset-bar .preset-btn").forEach((b) => b.classList.toggle("active", b.dataset.preset === state.lbPreset));
+    el("lbl-ex2330").classList.toggle("checked", state.ex2330);
+    el("lbl-exfin").classList.toggle("checked", state.exFin);
+    el("lbl-quad-sweet").classList.toggle("checked", state.quadSweetOnly);
+
+    renderHeaderAndKpis();
+    if (state.activeTab === "treemap") renderTreemap();
+    else if (state.activeTab === "leaderboard") renderLeaderboard();
+    else if (state.activeTab === "quadrant") renderQuadrantView();
+    else if (state.activeTab === "glossary") renderGlossary();
+
+    if (state.drawerSectorId) {
+      const sec = state.computedSectors.find((s) => s.id === state.drawerSectorId);
+      if (sec) renderDrawer(sec);
+    }
+  }
+
+  function bindEvents() {
+    document.querySelectorAll(".nav-tab").forEach((b) => {
+      b.onclick = () => switchTab(b.dataset.tab);
+    });
+    document.querySelectorAll("#track-seg .seg-btn").forEach((b) => {
+      b.onclick = () => {
+        state.track = b.dataset.track;
+        state.lbParent = "";
+        state.compareIds = [];
+        renderAll();
+      };
+    });
+    document.querySelectorAll("#horizon-seg .seg-btn").forEach((b) => {
+      b.onclick = () => { state.horizon = Number(b.dataset.horizon); rebuildComputed(); renderAll(); };
+    });
+    document.querySelectorAll("#val-horizon-seg .seg-btn").forEach((b) => {
+      b.onclick = () => { state.valHorizon = b.dataset.vh; renderAll(); };
+    });
+    el("chk-ex2330").onchange = (e) => { state.ex2330 = e.target.checked; rebuildComputed(); renderAll(); };
+    el("chk-exfin").onchange = (e) => { state.exFin = e.target.checked; rebuildComputed(); renderAll(); };
+    el("sel-min-turn").onchange = (e) => { state.minTurnYi = Number(e.target.value); renderAll(); };
+
+    let searchTimer = null;
+    el("global-search").oninput = (e) => {
+      state.search = e.target.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => renderAll(), 120);
+    };
+    el("btn-clear-search").onclick = () => {
+      state.search = "";
+      el("global-search").value = "";
+      renderAll();
+    };
+
+    document.querySelectorAll("#tm-group-seg .seg-btn").forEach((b) => {
+      b.onclick = () => {
+        state.tmGroup = b.dataset.tmg;
+        document.querySelectorAll("#tm-group-seg .seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+        renderTreemap();
+      };
+    });
+    document.querySelectorAll("#tm-color-seg .seg-btn").forEach((b) => {
+      b.onclick = () => {
+        state.tmColor = b.dataset.tmc;
+        document.querySelectorAll("#tm-color-seg .seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+        renderTreemap();
+      };
+    });
+
+    el("sel-parent-filter").onchange = (e) => { state.lbParent = e.target.value; renderLeaderboard(); };
+    document.querySelectorAll("#preset-bar .preset-btn").forEach((b) => {
+      b.onclick = () => { state.lbPreset = b.dataset.preset; renderAll(); };
+    });
+    el("btn-export-csv").onclick = exportLeaderboardCsv;
+    el("lb-table").querySelectorAll("thead th[data-sort]").forEach((th) => {
+      th.onclick = () => {
+        const k = th.dataset.sort;
+        if (k === "rank") return;
+        if (state.lbSortKey === k) state.lbSortDir = state.lbSortDir === "desc" ? "asc" : "desc";
+        else { state.lbSortKey = k; state.lbSortDir = k === "name" ? "asc" : "desc"; }
+        renderLeaderboard();
+      };
+    });
+
+    document.querySelectorAll("#quad-filter-bar .preset-btn").forEach((b) => {
+      b.onclick = () => {
+        state.quadFilter = b.dataset.qf;
+        document.querySelectorAll("#quad-filter-bar .preset-btn").forEach((x) => x.classList.toggle("active", x === b));
+        renderQuadrantView();
+      };
+    });
+    el("chk-quad-sweet").onchange = (e) => { state.quadSweetOnly = e.target.checked; renderAll(); };
+    el("btn-quad-top3").onclick = () => {
+      state.compareIds = [];
+      ensureDefaultCompare();
+      renderQuadrantView();
+    };
+    el("btn-quad-clear").onclick = () => { state.compareIds = []; renderQuadrantView(); };
+    document.querySelectorAll("#trend-metric-seg .seg-btn").forEach((b) => {
+      b.onclick = () => {
+        state.trendMetric = b.dataset.tm;
+        document.querySelectorAll("#trend-metric-seg .seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+        renderTrendChart();
+      };
+    });
+    document.querySelectorAll("#trend-days-seg .seg-btn").forEach((b) => {
+      b.onclick = () => {
+        state.trendDays = Number(b.dataset.td);
+        document.querySelectorAll("#trend-days-seg .seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+        renderTrendChart();
+      };
+    });
+
+    el("glossary-search").oninput = renderGlossary;
+
+    // Drawer events
+    el("drawer-close").onclick = closeDrawer;
+    el("drawer-backdrop").onclick = (e) => { if (e.target === el("drawer-backdrop")) closeDrawer(); };
+    document.querySelectorAll("#drawer-filter-bar .preset-btn").forEach((b) => {
+      b.onclick = () => {
+        state.drawerFilter = b.dataset.df;
+        document.querySelectorAll("#drawer-filter-bar .preset-btn").forEach((x) => x.classList.toggle("active", x === b));
+        const sec = state.computedSectors.find((s) => s.id === state.drawerSectorId);
+        if (sec) renderDrawer(sec);
+      };
+    });
+    el("drawer-table").querySelectorAll("thead th[data-dsort]").forEach((th) => {
+      th.onclick = () => {
+        const k = th.dataset.dsort;
+        if (state.drawerSortKey === k) state.drawerSortDir = state.drawerSortDir === "desc" ? "asc" : "desc";
+        else { state.drawerSortKey = k; state.drawerSortDir = k === "id" ? "asc" : "desc"; }
+        const sec = state.computedSectors.find((s) => s.id === state.drawerSectorId);
+        if (sec) renderDrawer(sec);
+      };
+    });
+
+    // Custom Theme Modal events
+    el("btn-manage-custom").onclick = openCustomModal;
+    el("custom-modal-close").onclick = () => el("custom-modal-backdrop").classList.add("hidden");
+    el("custom-modal-backdrop").onclick = (e) => { if (e.target === el("custom-modal-backdrop")) el("custom-modal-backdrop").classList.add("hidden"); };
+    el("cm-reset").onclick = () => {
+      el("cm-id").value = ""; el("cm-name").value = ""; el("cm-desc").value = ""; el("cm-codes").value = ""; el("cm-msg").textContent = "";
+    };
+    el("cm-save").onclick = () => {
+      const name = el("cm-name").value.trim();
+      const desc = el("cm-desc").value.trim();
+      const codes = [...new Set((el("cm-codes").value.match(/[1-9]\d{3}/g) || []))];
+      const valid = codes.filter((c) => state.raw && state.raw.stocks[c]);
+      if (!name) { el("cm-msg").textContent = "請輸入族群名稱"; return; }
+      if (!valid.length) { el("cm-msg").textContent = "找不到有效的台股 4 碼代號"; return; }
+      const editId = el("cm-id").value.trim();
+      if (editId) {
+        const idx = state.customThemes.findIndex((x) => x.id === editId);
+        if (idx >= 0) state.customThemes[idx] = { id: editId, name, desc, codes: valid };
+      } else {
+        state.customThemes.push({ id: `custom_${Date.now()}`, name, desc, codes: valid });
+      }
+      saveCustomThemes();
+      rebuildComputed();
+      state.track = "custom";
+      renderCustomList();
+      renderAll();
+      el("cm-msg").textContent = `已儲存「${name}」（有效成分股 ${valid.length} 檔）`;
+      el("cm-id").value = ""; el("cm-name").value = ""; el("cm-desc").value = ""; el("cm-codes").value = "";
+    };
+    el("cm-export").onclick = () => {
+      const blob = new Blob([JSON.stringify(state.customThemes, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "tw_sector_flow_custom_themes.json";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    };
+    el("cm-import").onchange = (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const arr = JSON.parse(String(reader.result));
+          if (!Array.isArray(arr)) throw new Error("格式錯誤");
+          state.customThemes = arr.filter((x) => x && x.name && Array.isArray(x.codes)).map((x) => ({
+            id: x.id || `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: String(x.name),
+            desc: String(x.desc || ""),
+            codes: [...new Set(x.codes.map(String).filter((c) => /^[1-9]\d{3}$/.test(c)))],
+          }));
+          saveCustomThemes();
+          rebuildComputed();
+          renderCustomList();
+          renderAll();
+          el("cm-msg").textContent = `已匯入 ${state.customThemes.length} 個自訂族群`;
+        } catch (err) {
+          el("cm-msg").textContent = `匯入失敗：${err.message}`;
+        }
+      };
+      reader.readAsText(f);
+    };
+
+    window.addEventListener("resize", () => {
+      if (state.activeTab === "treemap" && state.raw) renderTreemap();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (!el("custom-modal-backdrop").classList.contains("hidden")) el("custom-modal-backdrop").classList.add("hidden");
+        else if (!el("drawer-backdrop").classList.contains("hidden")) closeDrawer();
+      }
+    });
+  }
+
+  async function init() {
+    state.customThemes = loadCustomThemes();
+    bindEvents();
+    try {
+      const res = await fetch("/api/data");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      state.raw = data;
+      state.valHorizon = data.meta.recommended_horizon || "curr";
+      rebuildComputed();
+      renderAll();
+    } catch (err) {
+      el("treemap-container").innerHTML = `<div class="empty-box">資料載入失敗：${escHtml(err.message)}</div>`;
+    }
+  }
+
+  init();
+})();
