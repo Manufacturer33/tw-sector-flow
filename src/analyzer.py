@@ -19,6 +19,7 @@ import json
 import math
 import os
 import sqlite3
+import statistics
 from collections import Counter
 from typing import Dict, List, Optional, Tuple
 
@@ -158,23 +159,35 @@ def _compute_window_metrics(
     share_ratio_20d = (share_pct / share_20d) if share_20d > 0.0001 else 1.0
     turn_rvol_20d = (avg_turn_w_m / avg_turn_20d_m) if avg_turn_20d_m > 0.01 else 1.0
 
-    # Returns, breadth, and leaders
+    # Returns, breadth, purity/concentration, leaders, and laggards
     up_cnt = 0
     flat_cnt = 0
     down_cnt = 0
     strong_up = 0
     limit_up = 0
     rets: List[float] = []
+    st_rvols: List[float] = []
     w_num = 0.0
     w_den = 0.0
+    max_tw = -1.0
+    top1_id = ""
     stock_perf: List[Tuple[str, float, float]] = []
 
+    days_20 = max(1, t_end - s20_start + 1)
     for sid in s_ids:
         cs = closes_map[sid]
         ts = turns_map[sid]
         c_end = cs[t_end]
         c_base = cs[base_idx]
         t_w = sum(ts[start_idx : t_end + 1])
+        st_avg20 = sum(ts[s20_start : t_end + 1]) / days_20
+        st_avg_w = t_w / max(1, days)
+        if st_avg20 > 0.05:
+            st_rvols.append(st_avg_w / st_avg20)
+        if t_w > max_tw:
+            max_tw = t_w
+            top1_id = sid
+
         if c_end is not None and c_base is not None and c_base > 0 and t_end > base_idx:
             ret = (c_end / c_base - 1.0) * 100.0
         elif w == 1 and t_end == 0:
@@ -207,10 +220,16 @@ def _compute_window_metrics(
     w_ret = (w_num / w_den) if w_den > 0 else (sum(rets) / n_stks if n_stks else 0.0)
     ew_ret = sum(rets) / n_stks if n_stks else 0.0
     breadth = (up_cnt / n_stks * 100.0) if n_stks else 0.0
+    median_rvol = round(float(statistics.median(st_rvols)), 2) if st_rvols else 1.0
+    top1_share_pct = round((max_tw / sum_turn_m) * 100.0, 1) if (sum_turn_m > 0 and max_tw > 0) else 0.0
 
-    # Top 3 money-center leading stocks: prioritize positive return, then largest period turnover
-    stock_perf.sort(key=lambda x: (1 if x[1] > 0 else 0, x[2], x[1]), reverse=True)
-    leaders = [{"id": sid, "r": r, "t": t_yi} for sid, r, t_yi in stock_perf[:3]]
+    # Top 4 money-center leading stocks: prioritize positive return, then largest period turnover
+    lead_sorted = sorted(stock_perf, key=lambda x: (1 if x[1] > 0 else 0, x[2], x[1]), reverse=True)
+    leaders = [{"id": sid, "r": r, "t": t_yi} for sid, r, t_yi in lead_sorted[:4]]
+
+    # Top 3 weakest/draining stocks: prioritize negative return with largest turnover, else lowest return
+    lag_sorted = sorted(stock_perf, key=lambda x: (1 if x[1] < 0 else 0, x[2] if x[1] < 0 else -x[1], -x[1]), reverse=True)
+    laggards = [{"id": sid, "r": r, "t": t_yi} for sid, r, t_yi in lag_sorted[:3]]
 
     return {
         "turn_yi": round(turn_yi, 2),
@@ -219,6 +238,9 @@ def _compute_window_metrics(
         "share_delta_pp": round(share_delta_pp, 3),
         "share_ratio_20d": round(share_ratio_20d, 3),
         "turn_rvol_20d": round(turn_rvol_20d, 3),
+        "median_rvol": median_rvol,
+        "top1_id": top1_id,
+        "top1_share_pct": top1_share_pct,
         "weighted_ret_pct": round(w_ret, 2),
         "ew_ret_pct": round(ew_ret, 2),
         "breadth_pct": round(breadth, 1),
@@ -228,6 +250,7 @@ def _compute_window_metrics(
         "strong_up_count": strong_up,
         "limit_up_count": limit_up,
         "leaders": leaders,
+        "laggards": laggards,
     }
 
 
@@ -314,6 +337,40 @@ def compute_sector_record(
     # 60D share percentile of latest day
     share_pctile_60d = _percentile_rank(s_share[-1], s_share) if s_share else 50.0
 
+    # 5-day daily heat strip & consecutive inflow/outflow streaks
+    h_state: List[int] = []
+    for t in range(n_days):
+        lo = max(0, t - 19)
+        seg = s_share[lo : t + 1]
+        sh_ma20 = sum(seg) / len(seg) if seg else 0.0
+        ratio_d = (s_share[t] / sh_ma20) if sh_ma20 > 0.0001 else 1.0
+        wret_d = s_wret_daily[t]
+        if ratio_d >= 1.10 and wret_d > 0.05:
+            h_state.append(2)
+        elif (ratio_d >= 1.02 and wret_d >= 0.0) or (wret_d >= 1.5 and ratio_d >= 0.90):
+            h_state.append(1)
+        elif ratio_d >= 1.15 and wret_d <= -0.5:
+            h_state.append(-2)
+        elif ratio_d < 0.92 or wret_d < -0.5:
+            h_state.append(-1)
+        else:
+            h_state.append(0)
+    heat_5d = h_state[max(0, n_days - 5) : n_days]
+    inflow_streak = 0
+    if h_state and h_state[-1] >= 1:
+        for val in reversed(h_state):
+            if val >= 1:
+                inflow_streak += 1
+            else:
+                break
+    outflow_streak = 0
+    if h_state and h_state[-1] <= -1:
+        for val in reversed(h_state):
+            if val <= -1:
+                outflow_streak += 1
+            else:
+                break
+
     # 《格局》 aggregations
     scores = []
     inv_cnt = 0
@@ -348,6 +405,9 @@ def compute_sector_record(
         "quad_y": qy,
         "quadrant": quad,
         "quad_trail": quad_trail,
+        "heat_5d": heat_5d,
+        "inflow_streak": inflow_streak,
+        "outflow_streak": outflow_streak,
         "share_pctile_60d": share_pctile_60d,
         "share_series": [round(x, 3) for x in s_share],
         "turn_yi_series": [round(x / 100.0, 2) for x in s_turn_m],
@@ -499,6 +559,7 @@ def run_analyze() -> dict:
 
     sectors: List[dict] = []
     seen_sec_ids = set()
+    off_counts: Counter = Counter()
     for sec_def in themes + official_tax.get("sectors", []):
         sid_key = sec_def["id"]
         if sid_key in seen_sec_ids:
@@ -507,11 +568,17 @@ def run_analyze() -> dict:
         if len(active_ids) < 2:
             continue
         seen_sec_ids.add(sid_key)
+        if sec_def["kind"] == "official":
+            for c in active_ids:
+                off_counts[c] += 1
         sectors.append(
             compute_sector_record(
                 sec_def, active_ids, closes_map, turns_map, mkt_turn_m, geju_eval_map, n_days
             )
         )
+
+    for sid, st_obj in compact_stocks.items():
+        st_obj["oc"] = off_counts.get(sid, 0)
 
     latest_date = canonical_dates[-1]
     latest_month = int(latest_date.split("-")[1])

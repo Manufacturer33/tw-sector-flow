@@ -70,16 +70,30 @@ class TestTaxonomyAndData(unittest.TestCase):
         self.assertLess(meta["mkt_turn_ex2330_m"][-1], meta["mkt_turn_m"][-1])
         self.assertLess(meta["mkt_turn_exfin_m"][-1], meta["mkt_turn_m"][-1])
 
-        # Verify every sector breadth & quadrant invariants
+        # Verify v2 cross-chain conglomerate count (2308 Delta spans >= 20 official nodes)
+        self.assertIn("oc", stocks["2308"])
+        self.assertGreaterEqual(stocks["2308"]["oc"], 20)
+
+        # Verify every sector breadth, quadrant, heat_5d, streaks, purity, and leaders/laggards invariants
         valid_quads = {"SURGE_START", "CROWDED_HOT", "OUTFLOW_FADE", "COLD_BASE"}
+        valid_heat = {-2, -1, 0, 1, 2}
         for sec in sectors:
             self.assertIn(sec["quadrant"], valid_quads)
             self.assertEqual(len(sec["share_series"]), len(meta["dates"]))
+            self.assertEqual(len(sec["heat_5d"]), 5)
+            self.assertTrue(all(h in valid_heat for h in sec["heat_5d"]))
+            self.assertGreaterEqual(sec["inflow_streak"], 0)
+            self.assertGreaterEqual(sec["outflow_streak"], 0)
             for wk in ("m1", "m5", "m20"):
                 m = sec[wk]
                 self.assertEqual(m["up_count"] + m["flat_count"] + m["down_count"], sec["count"])
                 self.assertGreaterEqual(m["share_pct"], 0.0)
                 self.assertLessEqual(m["share_pct"], 100.0)
+                self.assertGreater(m["median_rvol"], 0.0)
+                self.assertGreaterEqual(m["top1_share_pct"], 0.0)
+                self.assertLessEqual(m["top1_share_pct"], 100.0)
+                self.assertLessEqual(len(m["leaders"]), 4)
+                self.assertLessEqual(len(m["laggards"]), 3)
 
     def test_site_bundle_exists(self):
         site_dir = os.path.join(ROOT, "site")

@@ -23,7 +23,8 @@
       </div>
 
       <nav class="nav-tabs" aria-label="主要功能頁籤">
-        <button id="tab-btn-treemap" class="nav-tab active" data-tab="treemap">市場資金熱力圖</button>
+        <button id="tab-btn-radar" class="nav-tab active" data-tab="radar">⚡ 今日資金戰情</button>
+        <button id="tab-btn-treemap" class="nav-tab" data-tab="treemap">市場資金熱力圖</button>
         <button id="tab-btn-leaderboard" class="nav-tab" data-tab="leaderboard">輪動排行榜</button>
         <button id="tab-btn-quadrant" class="nav-tab" data-tab="quadrant">四象限與軌跡</button>
         <button id="tab-btn-glossary" class="nav-tab" data-tab="glossary">名詞速查</button>
@@ -73,6 +74,9 @@
         <label class="toggle-chip" id="lbl-exfin" title="排除金融保險股">
           <input type="checkbox" id="chk-exfin" />排除金融股
         </label>
+        <label class="toggle-chip" id="lbl-pure" title="防範單一權值或跨超過15個官方細產業之大型集團股綁架族群：抑制跨界巨獸並將單一成分股成交權重上限設為 30%">
+          <input type="checkbox" id="chk-pure" />純度防綁架
+        </label>
       </div>
 
       <div class="ctrl-group">
@@ -97,19 +101,97 @@
     <!-- KPI Strip -->
     <section class="kpi-strip" id="kpi-strip" aria-label="全市場資金總覽">
       <div class="kpi-card"><div class="kpi-title">載入中</div><div class="kpi-val">—</div></div>
-      <div class="kpi-card"><div class="kpi-title">最強吸金族群</div><div class="kpi-val">—</div></div>
+      <div class="kpi-card"><div class="kpi-title">主力增量王</div><div class="kpi-val">—</div></div>
+      <div class="kpi-card"><div class="kpi-title">低基期點火王</div><div class="kpi-val">—</div></div>
       <div class="kpi-card"><div class="kpi-title">風口 × 格局甜蜜點</div><div class="kpi-val">—</div></div>
-      <div class="kpi-card"><div class="kpi-title">資金退潮警示</div><div class="kpi-val">—</div></div>
+    </section>
+
+    <!-- Tab 0 (Default): ⚡ 今日資金戰情 -->
+    <section id="view-radar">
+      <div class="radar-board" id="radar-board">
+        <div class="radar-col radar-col-main">
+          <div class="radar-col-head">
+            <h2 class="radar-col-title">🔥 主力大錢主戰場 Top 5</h2>
+            <p class="radar-col-desc">價漲且市場成交比重增量（+Δ%p）最大，百億大資金主攻方向</p>
+          </div>
+          <div class="radar-cards" id="radar-col-main-body">
+            <div class="loading-box">正在分析主力資金流向…</div>
+          </div>
+        </div>
+
+        <div class="radar-col radar-col-ignite">
+          <div class="radar-col-head">
+            <h2 class="radar-col-title">🚀 低基期點火急先鋒 Top 5</h2>
+            <p class="radar-col-desc">相對 20MA 吸金倍數最高且廣度健康，剛轉強之中小型／新興族群</p>
+          </div>
+          <div class="radar-cards" id="radar-col-ignite-body">
+            <div class="loading-box">正在掃描低基期點火…</div>
+          </div>
+        </div>
+
+        <div class="radar-col radar-col-warn">
+          <div class="radar-col-head">
+            <h2 class="radar-col-title">⚠️ 爆量殺盤 ＆ ❄️ 退潮警示 Top 5</h2>
+            <p class="radar-col-desc">拆解「爆量下跌疑似出貨」與「縮量失血退潮」兩類風險族群</p>
+          </div>
+          <div class="radar-cards" id="radar-col-warn-body">
+            <div class="loading-box">正在偵測退潮警示…</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom-Up: Market Top 30 Inflow Stocks -> Auto-Inferred Common Sectors -->
+      <section class="panel" id="bottom-up-panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">🧭 由下而上：全市場吸金個股 Top 30 → 自動反推共同族群 <span class="kind-badge" id="bu-count-badge"></span></h2>
+            <p class="panel-desc">直接從全市場價漲資金異動最強的 30 檔個股反推密集重疊的細產業／題材，防止尚未歸類的新主流漏網。</p>
+          </div>
+          <div class="panel-actions">
+            <div class="seg" id="bu-mode-seg">
+              <button class="seg-btn active" data-bum="delta">新增吸金 (+Δ億)</button>
+              <button class="seg-btn" data-bum="rvol">爆量倍數 (RVOL)</button>
+              <button class="seg-btn" data-bum="turn">總成交值</button>
+              <button class="seg-btn horizon-gold" data-bum="sweet">★ 只看格局好股</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="bu-cluster-grid" id="bu-clusters"></div>
+
+        <div class="table-wrap" style="margin-top:12px;">
+          <table class="data-table" id="bu-table">
+            <thead>
+              <tr>
+                <th class="center">#</th>
+                <th class="left">代號 / 名稱</th>
+                <th>收盤價</th>
+                <th>漲跌幅</th>
+                <th>當期日均成交(億)</th>
+                <th>新增吸金(Δ億)</th>
+                <th>量比 vs 20MA</th>
+                <th class="center">格局總分 / 位置</th>
+                <th class="left">所屬細產業 / 題材（點擊開抽屜）</th>
+              </tr>
+            </thead>
+            <tbody id="bu-tbody"></tbody>
+          </table>
+        </div>
+      </section>
     </section>
 
     <!-- Tab 1: Market Capital Treemap -->
-    <section id="view-treemap" class="panel">
+    <section id="view-treemap" class="panel hidden">
       <div class="panel-head">
         <div>
           <h2 class="panel-title">市場資金熱力圖 <span class="kind-badge" id="tm-count-badge"></span></h2>
-          <p class="panel-desc">區塊面積＝細產業佔全市場去重成交金額比重（%）；點擊任一區塊展開成分股與《格局》甜蜜點明細。</p>
+          <p class="panel-desc" id="tm-desc">區塊面積＝細產業佔全市場去重成交金額比重（%）；較大區塊內直接顯示領頭吸金股，點擊展開成分股與《格局》甜蜜點明細。</p>
         </div>
         <div class="panel-actions">
+          <div class="seg" id="tm-area-seg">
+            <button class="seg-btn active" data-tma="share">面積：總成交比重</button>
+            <button class="seg-btn" data-tma="delta">面積：新增吸金 (+Δ%p)</button>
+          </div>
           <div class="seg" id="tm-group-seg">
             <button class="seg-btn active" data-tmg="grouped">依大類分組</button>
             <button class="seg-btn" data-tmg="flat">全市場扁平</button>
@@ -132,7 +214,7 @@
       <div class="panel-head">
         <div>
           <h2 class="panel-title">細產業資金輪動排行榜 <span class="kind-badge" id="lb-count-badge"></span></h2>
-          <p class="panel-desc">比較各細產業佔比變化、吸金倍數（比重 vs 20MA）、加權／等權報酬、上漲廣度與《格局》共振檔數。</p>
+          <p class="panel-desc">比較各細產業佔比變化、吸金倍數（比重 vs 20MA）、延續熱度、純度／中位量比、加權／等權報酬、廣度與《格局》共振檔數。</p>
         </div>
         <div class="panel-actions">
           <select id="sel-parent-filter" class="ctrl-select" aria-label="篩選上層產業鏈或題材大類">
@@ -145,9 +227,11 @@
       <div class="preset-bar" id="preset-bar">
         <button class="preset-btn active" data-preset="all">全部</button>
         <button class="preset-btn" data-preset="surge">🔥 爆量吸金起漲</button>
+        <button class="preset-btn" data-preset="day1">⚡ 首日點火 (Day 1)</button>
         <button class="preset-btn gold" data-preset="sweet">★ 風口 × 格局甜蜜點</button>
         <button class="preset-btn" data-preset="breadth">🚀 強勢齊漲（廣度 &ge; 70%）</button>
         <button class="preset-btn" data-preset="cold_gem">💎 冷門低基期好股</button>
+        <button class="preset-btn" data-preset="dump">💥 爆量殺盤警示</button>
         <button class="preset-btn" data-preset="outflow">❄️ 資金退潮警示</button>
       </div>
 
@@ -159,6 +243,8 @@
               <th class="left" data-sort="name">細產業 / 象限</th>
               <th data-sort="turn_yi">成交值(億) / 比重</th>
               <th data-sort="share_ratio_20d">吸金倍數 / Δ%p</th>
+              <th class="center" data-sort="inflow_streak">延續性 (近5日)</th>
+              <th class="center" data-sort="median_rvol">純度 / 中位量比</th>
               <th data-sort="weighted_ret_pct">加權 / 等權漲跌</th>
               <th class="center" data-sort="breadth_pct">上漲廣度</th>
               <th class="center" data-sort="sweet_count">★格局甜蜜點</th>

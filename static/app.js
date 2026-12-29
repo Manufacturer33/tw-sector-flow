@@ -63,23 +63,42 @@
       title: "官方細產業 vs 熱門題材雙軌分類",
       body: "官方軌道取自櫃買中心「產業價值鏈資訊平台（ic.tpex.org.tw）」47 條產業鏈之細分節點；題材軌道則整理台股實戰高辨識度族群（如 CoWoS、CPO、BBU、水冷散熱、無塵室廠務等）。您也可透過「＋ 自訂」建立個人追蹤清單（儲存於本機瀏覽器）。",
     },
+    {
+      title: "主力大錢主戰場（+Δ%p） vs 低基期點火（倍數）",
+      body: "單看「吸金倍數」容易讓小成交值族群排在最前面；單看「總成交比重」則永遠是大型權值族群霸榜。本平台拆成兩欄：「主力大錢主戰場」按比重增量 +Δ%p 排序，抓百億大資金真正砸向哪裡；「低基期點火急先鋒」按吸金倍數 × 廣度排序，抓剛轉強的中小型題材。",
+    },
+    {
+      title: "純度防綁架與中位數量比",
+      body: "官方價值鏈中，部分跨界巨獸（例如 2308 台達電橫跨 67 個官方細產業）可能同時拉高幾十個節點的成交量。開啟「純度防綁架」會過濾跨 ≥15 節點且成交超過純同業中位數 4 倍的巨獸，並將單一成分股對族群成交的貢獻上限設為 30%。「中位量比」則用於區分族群齊動 vs 單股獨漲。",
+    },
+    {
+      title: "5 日熱度格與連 N 日延續性",
+      body: "由左至右為近 5 個交易日（D-4 → 今日）：深紅＝強勢吸金、淺紅＝溫和吸金、灰＝整理、淺綠＝縮量退潮、深綠＝爆量殺盤。幫助第一眼分辨「Day 1 首日點火」、「連 2–4 日主升」或「連 5 日以上高熱擁擠」。",
+    },
+    {
+      title: "由下而上：Top 30 吸金股反推共同族群",
+      body: "當市場炒作尚未收錄進既有分類的新題材時，直接從全市場價漲且新增吸金（+Δ億）最大的 30 檔個股反推重疊最密集的細產業／題材（降低跨界巨獸權重以避免干擾），避免漏接新主流。",
+    },
   ];
 
   const state = {
     raw: null,
-    activeTab: "treemap",
+    activeTab: "radar",
     track: "theme", // theme | official | all | custom
     horizon: 1, // 1 | 5 | 20
     valHorizon: "next", // curr | next
     ex2330: false,
     exFin: false,
+    pureMode: false,
     minTurnYi: 0,
     search: "",
+    tmArea: "share", // share | delta
     tmGroup: "grouped", // grouped | flat
     tmColor: "ret", // ret | inflow
+    buMode: "delta", // delta | rvol | turn | sweet
     lbPreset: "all",
     lbParent: "",
-    lbSortKey: "share_ratio_20d",
+    lbSortKey: "share_delta_pp",
     lbSortDir: "desc",
     quadFilter: "all",
     quadSweetOnly: false,
@@ -163,7 +182,14 @@
     return "COLD_BASE";
   }
 
-  function computeWindowFromSeries(sIds, stocks, sTurnM, mktTurnM, w, tEnd) {
+  function calcMedian(arr) {
+    if (!arr.length) return 1;
+    const s = [...arr].sort((a, b) => a - b);
+    const mid = Math.floor(s.length / 2);
+    return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+  }
+
+  function computeWindowFromSeries(sIds, stocks, sTurnM, mktTurnM, w, tEnd, capMap = null) {
     const startIdx = Math.max(0, tEnd - w + 1);
     const baseIdx = Math.max(0, tEnd - w);
     const days = tEnd - startIdx + 1;
@@ -190,30 +216,38 @@
     const shareDeltaPp = sharePct - baseShare;
 
     const s20Start = Math.max(0, tEnd - 19);
+    const days20 = Math.max(1, tEnd - s20Start + 1);
     let s20Turn = 0, s20Mkt = 0;
     for (let i = s20Start; i <= tEnd; i++) {
       s20Turn += sTurnM[i] || 0;
       s20Mkt += mktTurnM[i] || 0;
     }
     const share20d = s20Mkt > 0 ? (s20Turn / s20Mkt) * 100 : sharePct;
-    const avgTurn20dM = s20Turn / Math.max(1, tEnd - s20Start + 1);
+    const avgTurn20dM = s20Turn / days20;
     const avgTurnWM = sumTurn / Math.max(1, days);
     const shareRatio20d = share20d > 0.0001 ? sharePct / share20d : 1;
     const turnRvol20d = avgTurn20dM > 0.01 ? avgTurnWM / avgTurn20dM : 1;
 
     let up = 0, flat = 0, down = 0, strongUp = 0, limitUp = 0;
     let wNum = 0, wDen = 0, ewSum = 0;
+    let maxTw = -1, top1Id = "";
+    const stRvols = [];
     const perf = [];
 
     for (let k = 0; k < sIds.length; k++) {
       const sid = sIds[k];
       const st = stocks[sid];
       const cs = st.c;
-      const ts = st.t;
+      const ts = capMap ? capMap[sid] : st.t;
       const cEnd = cs[tEnd];
       const cBase = cs[baseIdx];
-      let tW = 0;
+      let tW = 0, t20 = 0;
       for (let i = startIdx; i <= tEnd; i++) tW += ts[i] || 0;
+      for (let i = s20Start; i <= tEnd; i++) t20 += ts[i] || 0;
+      const stAvg20 = t20 / days20;
+      if (stAvg20 > 0.05) stRvols.push((tW / Math.max(1, days)) / stAvg20);
+      if (tW > maxTw) { maxTw = tW; top1Id = sid; }
+
       let ret = 0;
       if (cEnd != null && cBase != null && cBase > 0 && tEnd > baseIdx) {
         ret = (cEnd / cBase - 1) * 100;
@@ -239,8 +273,12 @@
     const wRet = wDen > 0 ? wNum / wDen : (n > 0 ? ewSum / n : 0);
     const ewRet = n > 0 ? ewSum / n : 0;
     const breadth = n > 0 ? (up / n) * 100 : 0;
+    const medianRvol = Math.round(calcMedian(stRvols) * 100) / 100;
+    const top1SharePct = sumTurn > 0 && maxTw > 0 ? Math.round((maxTw / sumTurn) * 1000) / 10 : 0;
 
-    perf.sort((a, b) => ((b.r > 0 ? 1 : 0) - (a.r > 0 ? 1 : 0)) || (b.t - a.t) || (b.r - a.r));
+    const leadSorted = [...perf].sort((a, b) => ((b.r > 0 ? 1 : 0) - (a.r > 0 ? 1 : 0)) || (b.t - a.t) || (b.r - a.r));
+    const lagSorted = [...perf].sort((a, b) => ((b.r < 0 ? 1 : 0) - (a.r < 0 ? 1 : 0)) || (b.r < 0 ? b.t - a.t : a.r - b.r) || (a.r - b.r));
+
     return {
       turn_yi: Math.round(turnYi * 100) / 100,
       avg_turn_yi: Math.round(avgTurnYi * 100) / 100,
@@ -248,6 +286,9 @@
       share_delta_pp: Math.round(shareDeltaPp * 1000) / 1000,
       share_ratio_20d: Math.round(shareRatio20d * 1000) / 1000,
       turn_rvol_20d: Math.round(turnRvol20d * 1000) / 1000,
+      median_rvol: medianRvol,
+      top1_id: top1Id,
+      top1_share_pct: top1SharePct,
       weighted_ret_pct: Math.round(wRet * 100) / 100,
       ew_ret_pct: Math.round(ewRet * 100) / 100,
       breadth_pct: Math.round(breadth * 10) / 10,
@@ -256,12 +297,13 @@
       down_count: down,
       strong_up_count: strongUp,
       limit_up_count: limitUp,
-      leaders: perf.slice(0, 3),
+      leaders: leadSorted.slice(0, 4),
+      laggards: lagSorted.slice(0, 3),
     };
   }
 
   function recomputeSectorDynamic(secDef, stocks, mktTurnM, nDays, midX) {
-    const activeIds = secDef.stock_ids.filter((sid) => {
+    let activeIds = secDef.stock_ids.filter((sid) => {
       const st = stocks[sid];
       if (!st) return false;
       if (state.ex2330 && sid === "2330") return false;
@@ -270,11 +312,57 @@
     });
     if (activeIds.length < (secDef.kind === "custom" ? 1 : 2)) return null;
 
+    // Anti-hijack Mode: filter out cross-chain mega conglomerates (oc >= 15) dominating pure-play peers
+    const t20Start = Math.max(0, nDays - 20);
+    const d20Len = Math.max(1, nDays - t20Start);
+    if (state.pureMode && secDef.kind === "official" && activeIds.length >= 4) {
+      const pureAvgs = [];
+      for (const sid of activeIds) {
+        const st = stocks[sid];
+        if ((st.oc || 0) < 15) {
+          let s20 = 0;
+          for (let i = t20Start; i < nDays; i++) s20 += st.t[i] || 0;
+          pureAvgs.push(s20 / d20Len);
+        }
+      }
+      if (pureAvgs.length >= 3) {
+        const peerMed = Math.max(0.05, calcMedian(pureAvgs));
+        const filtered = activeIds.filter((sid) => {
+          const st = stocks[sid];
+          if ((st.oc || 0) < 15) return true;
+          let s20 = 0;
+          for (let i = t20Start; i < nDays; i++) s20 += st.t[i] || 0;
+          return (s20 / d20Len) <= peerMed * 4.0;
+        });
+        if (filtered.length >= 2) activeIds = filtered;
+      }
+    }
+
+    // Optional 30% single-stock daily turnover cap inside the sector (without altering mktTurnM denominator)
+    let capMap = null;
+    if (state.pureMode && activeIds.length >= 4) {
+      capMap = {};
+      for (const sid of activeIds) capMap[sid] = new Array(nDays).fill(0);
+      for (let t = 0; t < nDays; t++) {
+        let rawSum = 0;
+        for (let k = 0; k < activeIds.length; k++) rawSum += stocks[activeIds[k]].t[t] || 0;
+        for (let k = 0; k < activeIds.length; k++) {
+          const sid = activeIds[k];
+          const rv = stocks[sid].t[t] || 0;
+          const others = rawSum - rv;
+          capMap[sid][t] = others > 0 ? Math.min(rv, (0.30 / 0.70) * others) : rv;
+        }
+      }
+    }
+
     const sTurnM = new Array(nDays).fill(0);
     const sShare = new Array(nDays).fill(0);
     for (let t = 0; t < nDays; t++) {
       let tot = 0;
-      for (let k = 0; k < activeIds.length; k++) tot += stocks[activeIds[k]].t[t] || 0;
+      for (let k = 0; k < activeIds.length; k++) {
+        const sid = activeIds[k];
+        tot += capMap ? capMap[sid][t] : (stocks[sid].t[t] || 0);
+      }
       sTurnM[t] = tot;
       sShare[t] = mktTurnM[t] > 0 ? (tot / mktTurnM[t]) * 100 : 0;
     }
@@ -283,8 +371,10 @@
     for (let t = 1; t < nDays; t++) {
       let num = 0, den = 0, ewS = 0, ewC = 0;
       for (let k = 0; k < activeIds.length; k++) {
-        const st = stocks[activeIds[k]];
-        const c0 = st.c[t - 1], c1 = st.c[t], tw = st.t[t] || 0;
+        const sid = activeIds[k];
+        const st = stocks[sid];
+        const c0 = st.c[t - 1], c1 = st.c[t];
+        const tw = capMap ? capMap[sid][t] : (st.t[t] || 0);
         if (c0 != null && c1 != null && c0 > 0) {
           const r = (c1 / c0 - 1) * 100;
           ewS += r; ewC++;
@@ -295,9 +385,9 @@
     }
 
     const tLast = nDays - 1;
-    const m1 = computeWindowFromSeries(activeIds, stocks, sTurnM, mktTurnM, 1, tLast);
-    const m5 = computeWindowFromSeries(activeIds, stocks, sTurnM, mktTurnM, 5, tLast);
-    const m20 = computeWindowFromSeries(activeIds, stocks, sTurnM, mktTurnM, 20, tLast);
+    const m1 = computeWindowFromSeries(activeIds, stocks, sTurnM, mktTurnM, 1, tLast, capMap);
+    const m5 = computeWindowFromSeries(activeIds, stocks, sTurnM, mktTurnM, 5, tLast, capMap);
+    const m20 = computeWindowFromSeries(activeIds, stocks, sTurnM, mktTurnM, 20, tLast, capMap);
 
     const ma3 = new Array(nDays);
     for (let t = 0; t < nDays; t++) {
@@ -310,7 +400,7 @@
     for (let t = Math.max(0, nDays - 10); t < nDays; t++) {
       const slice = t >= 15 ? ma3.slice(0, t + 1) : ma3;
       const qx = percentileRank(ma3[t], slice);
-      const tm5 = computeWindowFromSeries(activeIds, stocks, sTurnM, mktTurnM, 5, t);
+      const tm5 = computeWindowFromSeries(activeIds, stocks, sTurnM, mktTurnM, 5, t, capMap);
       const sTerm = (tm5.share_ratio_20d - 1) / 0.45;
       const pTerm = 0.5 * (tm5.weighted_ret_pct / 6.0) + 0.5 * ((tm5.breadth_pct - 50) / 25.0);
       const qy = Math.round(100 * Math.tanh(0.60 * sTerm + 0.40 * pTerm) * 10) / 10;
@@ -318,6 +408,31 @@
     }
     const lastPt = trail[trail.length - 1] || [50, 0];
     const quadX = lastPt[0], quadY = lastPt[1];
+
+    // 5-day daily heat strip & consecutive streaks
+    const hState = new Array(nDays).fill(0);
+    for (let t = 0; t < nDays; t++) {
+      const lo = Math.max(0, t - 19);
+      let segSum = 0;
+      for (let i = lo; i <= t; i++) segSum += sShare[i];
+      const shMa20 = segSum / (t - lo + 1);
+      const ratioD = shMa20 > 0.0001 ? sShare[t] / shMa20 : 1;
+      const wr = sWretDaily[t];
+      if (ratioD >= 1.10 && wr > 0.05) hState[t] = 2;
+      else if ((ratioD >= 1.02 && wr >= 0.0) || (wr >= 1.5 && ratioD >= 0.90)) hState[t] = 1;
+      else if (ratioD >= 1.15 && wr <= -0.5) hState[t] = -2;
+      else if (ratioD < 0.92 || wr < -0.5) hState[t] = -1;
+      else hState[t] = 0;
+    }
+    const heat5d = hState.slice(Math.max(0, nDays - 5));
+    let inflowStreak = 0;
+    if (hState.length && hState[tLast] >= 1) {
+      for (let t = tLast; t >= 0 && hState[t] >= 1; t--) inflowStreak++;
+    }
+    let outflowStreak = 0;
+    if (hState.length && hState[tLast] <= -1) {
+      for (let t = tLast; t >= 0 && hState[t] <= -1; t--) outflowStreak++;
+    }
 
     let scSum = 0, scCnt = 0, invCnt = 0;
     const ssCurr = [], ssNext = [];
@@ -345,6 +460,9 @@
       quad_y: quadY,
       quadrant: classifyQuad(quadX, quadY, midX),
       quad_trail: trail,
+      heat_5d: heat5d,
+      inflow_streak: inflowStreak,
+      outflow_streak: outflowStreak,
       share_pctile_60d: percentileRank(sShare[tLast], sShare),
       share_series: sShare.map((x) => Math.round(x * 1000) / 1000),
       turn_yi_series: sTurnM.map((x) => Math.round(x) / 100),
@@ -387,7 +505,7 @@
       stock_ids: ct.codes,
     }));
 
-    const useFastPrecomputed = !state.ex2330 && !state.exFin;
+    const useFastPrecomputed = !state.ex2330 && !state.exFin && !state.pureMode;
     const out = [];
     for (const s of sectors) {
       if (useFastPrecomputed) {
@@ -506,11 +624,21 @@
     const nDays = m.dates.length;
     const w = state.horizon;
     const avgTurnYi = state.mktTurnM.slice(Math.max(0, nDays - w)).reduce((a, b) => a + b, 0) / w / 100;
-    const scopeLabel = [state.ex2330 ? "Ex-2330" : "", state.exFin ? "Ex-金融" : ""].filter(Boolean).join(" / ") || "全市場普通股";
+    const scopeLabel = [
+      state.ex2330 ? "Ex-2330" : "",
+      state.exFin ? "Ex-金融" : "",
+      state.pureMode ? "純度防綁架" : "",
+    ].filter(Boolean).join(" / ") || "全市場普通股";
     const list = getTrackSectors(true);
-    const inflowTop = [...list].sort((a, b) => getActiveM(b).share_ratio_20d - getActiveM(a).share_ratio_20d).slice(0, 3);
-    const outflowTop = [...list].sort((a, b) => getActiveM(a).share_ratio_20d - getActiveM(b).share_ratio_20d).slice(0, 3);
-    const resonance = list.filter((s) => getSweetCount(s) > 0 && getActiveM(s).share_ratio_20d >= 1.1 && getActiveM(s).weighted_ret_pct >= 0);
+    const mainTop = [...list]
+      .filter((s) => getActiveM(s).weighted_ret_pct > 0 && getActiveM(s).share_delta_pp > 0)
+      .sort((a, b) => getActiveM(b).share_delta_pp - getActiveM(a).share_delta_pp)
+      .slice(0, 3);
+    const igniteTop = [...list]
+      .filter((s) => getActiveM(s).weighted_ret_pct > 0 && getActiveM(s).breadth_pct >= 50)
+      .sort((a, b) => getActiveM(b).share_ratio_20d - getActiveM(a).share_ratio_20d)
+      .slice(0, 3);
+    const resonance = list.filter((s) => getSweetCount(s) > 0 && (getActiveM(s).share_ratio_20d >= 1.1 || getActiveM(s).share_delta_pp > 0.1) && getActiveM(s).weighted_ret_pct >= 0);
 
     el("kpi-strip").innerHTML = `
       <div class="kpi-card">
@@ -519,23 +647,23 @@
         <div class="kpi-sub tabular">較 20MA 量比 <strong class="${state.mktVolRatio20 >= 1 ? "text-up" : "text-down"}">${state.mktVolRatio20.toFixed(2)}x</strong></div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-title"><span>🔥 最強吸金族群 Top 3</span><span class="tabular">比重 vs 20MA</span></div>
+        <div class="kpi-title"><span>🔥 主力增量王 Top 3</span><span class="tabular">佔比增量 +Δ%p</span></div>
         <div class="chip-row">
-          ${inflowTop.map((s) => `<button class="mini-chip inflow tabular" data-open-sec="${escHtml(s.id)}">${escHtml(s.name)} ${getActiveM(s).share_ratio_20d.toFixed(2)}x</button>`).join("") || `<span class="text-muted">無資料</span>`}
+          ${mainTop.map((s) => `<button class="mini-chip inflow tabular" data-open-sec="${escHtml(s.id)}">${escHtml(s.name)} +${getActiveM(s).share_delta_pp.toFixed(2)}%p</button>`).join("") || `<span class="text-muted">無顯著增量族群</span>`}
         </div>
-        <div class="kpi-sub">點擊族群開啟成分股明細</div>
+        <div class="kpi-sub">價漲且大資金新增比重最大</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title"><span>🚀 低基期點火王 Top 3</span><span class="tabular">比重 vs 20MA</span></div>
+        <div class="chip-row">
+          ${igniteTop.map((s) => `<button class="mini-chip inflow tabular" data-open-sec="${escHtml(s.id)}">${escHtml(s.name)} ${getActiveM(s).share_ratio_20d.toFixed(2)}x</button>`).join("") || `<span class="text-muted">無符合族群</span>`}
+        </div>
+        <div class="kpi-sub">價漲・廣度 &ge; 50%・爆量倍數最高</div>
       </div>
       <div class="kpi-card clickable" id="kpi-sweet-card">
         <div class="kpi-title"><span>★ 風口 × 格局甜蜜點共振</span><span class="tabular">${state.valHorizon === "next" ? m.next_est_year : m.curr_est_year}E</span></div>
         <div class="kpi-val tabular" style="color:var(--gold);">${resonance.length} <span style="font-size:13px;font-weight:600;color:var(--text-muted);">個族群</span></div>
-        <div class="kpi-sub">吸金 &ge; 1.1x・正向漲跌・含 ★ 甜蜜點（點此篩選排行）</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-title"><span>❄️ 資金退潮警示 Top 3</span><span class="tabular">比重 vs 20MA</span></div>
-        <div class="chip-row">
-          ${outflowTop.map((s) => `<button class="mini-chip outflow tabular" data-open-sec="${escHtml(s.id)}">${escHtml(s.name)} ${getActiveM(s).share_ratio_20d.toFixed(2)}x</button>`).join("") || `<span class="text-muted">無資料</span>`}
-        </div>
-        <div class="kpi-sub">近期成交比重顯著收縮之族群</div>
+        <div class="kpi-sub">流入或增溫・正向漲跌・含 ★ 甜蜜點（點此篩選）</div>
       </div>
     `;
 
@@ -549,6 +677,325 @@
         switchTab("leaderboard");
       };
     }
+  }
+
+  /* ================= v2 HEAT STRIP, STAGE & RADAR BOARD ================= */
+  const HEAT_LABEL = {
+    "2": "強勢吸金",
+    "1": "溫和吸金",
+    "0": "整理持平",
+    "-1": "縮量退潮/下跌",
+    "-2": "爆量殺盤",
+  };
+
+  function heatStripHtml(s) {
+    const arr = s.heat_5d || [0, 0, 0, 0, 0];
+    const dayLabels = ["D-4", "D-3", "D-2", "D-1", "今日"];
+    const squares = arr.map((v, i) => {
+      const cls = v === 2 ? "h-2" : v === 1 ? "h-1" : v === -2 ? "h-n2" : v === -1 ? "h-n1" : "h-0";
+      const dl = dayLabels[dayLabels.length - arr.length + i] || `D-${arr.length - 1 - i}`;
+      return `<span class="heat-sq ${cls}" title="${dl}：${HEAT_LABEL[String(v)] || "整理"}"></span>`;
+    }).join("");
+    let streakTxt = "";
+    if (s.inflow_streak === 1) streakTxt = `<span class="stage-pill st-day1">⚡Day1</span>`;
+    else if (s.inflow_streak >= 5) streakTxt = `<span class="stage-pill st-crowd">連${s.inflow_streak}日熱</span>`;
+    else if (s.inflow_streak >= 2) streakTxt = `<span class="stage-pill st-hot">連${s.inflow_streak}日</span>`;
+    else if (s.outflow_streak >= 3) streakTxt = `<span class="stage-pill st-fade">退${s.outflow_streak}日</span>`;
+    return `<span class="heat-wrap"><span class="heat-strip" aria-label="近5日熱度">${squares}</span>${streakTxt}</span>`;
+  }
+
+  function purityBadgeHtml(s, m, stocks) {
+    if (m.top1_share_pct >= 55 && s.count >= 3) {
+      const t1 = stocks[m.top1_id];
+      const nm = t1 ? t1.n : m.top1_id;
+      return `<span class="purity-pill purity-warn" title="單一成分股佔族群成交金額過半，需留意是否為個股獨拉">⚠️ 單股佔 ${m.top1_share_pct.toFixed(0)}%（${escHtml(nm)}）</span>`;
+    }
+    if (m.breadth_pct >= 70 && m.median_rvol >= 1.05) {
+      return `<span class="purity-pill purity-good" title="多數成分股同步上漲且中位數個股量比放大">✅ 族群齊動（中位 ${m.median_rvol.toFixed(2)}x）</span>`;
+    }
+    return `<span class="purity-pill purity-mid tabular">中位量比 ${m.median_rvol != null ? m.median_rvol.toFixed(2) : "—"}x</span>`;
+  }
+
+  function renderRadarCard(s, idx, opts = {}) {
+    const m = getActiveM(s);
+    const stocks = state.raw.stocks;
+    const ssCnt = getSweetCount(s);
+    const ssSet = new Set(getSweetIds(s));
+    const isWarn = Boolean(opts.warnType);
+    const pickStocks = isWarn ? (m.laggards || []) : (m.leaders || []).slice(0, 4);
+    const warnBadge = opts.warnType === "dump"
+      ? `<span class="stage-pill st-dump">💥 爆量殺盤</span>`
+      : opts.warnType === "fade"
+        ? `<span class="stage-pill st-fade">❄️ 縮量退潮</span>`
+        : "";
+    const kindCls = s.kind === "theme" ? "theme" : (s.kind === "custom" ? "custom" : "");
+    const kindTxt = s.kind === "theme" ? "題材" : (s.kind === "custom" ? "自訂" : "官方");
+
+    const pills = pickStocks.map((ld) => {
+      const st = stocks[ld.id];
+      const nm = st ? st.n : ld.id;
+      const isSs = ssSet.has(ld.id);
+      return `<button type="button" class="stk-pill tabular" data-lookup-stock="${escHtml(ld.id)}" title="點擊反查 ${escHtml(ld.id)} ${escHtml(nm)} 所屬全部族群">
+        <span><strong>${escHtml(nm)}</strong></span>
+        <span class="${retClass(ld.r)}">${fmtPct(ld.r, 1)}</span>
+        <span class="text-light">${ld.t >= 10 ? Math.round(ld.t) : ld.t.toFixed(1)}億</span>
+        ${isSs ? `<span class="sp-ss">★</span>` : ""}
+      </button>`;
+    }).join("");
+
+    return `<div class="radar-card" data-sec-id="${escHtml(s.id)}">
+      <div class="rc-top">
+        <div class="rc-name-row">
+          <span class="rc-rank">${idx + 1}</span>
+          <span class="rc-name">${escHtml(s.name)}</span>
+          <span class="kind-badge ${kindCls}">${kindTxt}</span>
+          ${warnBadge}
+        </div>
+        <div class="rc-badges">
+          ${ssCnt > 0 ? `<span class="badge ss-badge tabular">★${ssCnt}</span>` : ""}
+        </div>
+      </div>
+      <div class="rc-metrics tabular">
+        <span>成交 <strong>${fmtYi(m.turn_yi)}億</strong>（${m.share_pct.toFixed(2)}% / <strong class="${m.share_delta_pp >= 0 ? "text-up" : "text-down"}">${m.share_delta_pp > 0 ? "+" : ""}${m.share_delta_pp.toFixed(2)}%p</strong>）</span>
+        <span>倍數 <strong class="${m.share_ratio_20d >= 1.1 ? "text-up" : (m.share_ratio_20d <= 0.9 ? "text-down" : "text-flat")}">${m.share_ratio_20d.toFixed(2)}x</strong></span>
+        <span>加權 <strong class="${retClass(m.weighted_ret_pct)}">${fmtPct(m.weighted_ret_pct, 2)}</strong></span>
+        <span>廣度 <strong>${Math.round(m.breadth_pct)}%</strong></span>
+      </div>
+      <div class="rc-meta-row">
+        ${purityBadgeHtml(s, m, stocks)}
+        ${heatStripHtml(s)}
+      </div>
+      <div class="stk-pills">${pills}</div>
+    </div>`;
+  }
+
+  function renderRadarView() {
+    const list = getTrackSectors();
+    const bindCards = (container) => {
+      container.querySelectorAll(".radar-card").forEach((card) => {
+        card.onclick = () => openDrawer(card.dataset.secId);
+      });
+      container.querySelectorAll("[data-lookup-stock]").forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const code = btn.dataset.lookupStock;
+          state.search = code;
+          el("global-search").value = code;
+          renderAll();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        };
+      });
+    };
+
+    if (!list.length) {
+      const empty = `<div class="empty-box" style="padding:26px 12px;">目前篩選下無符合族群</div>`;
+      el("radar-col-main-body").innerHTML = empty;
+      el("radar-col-ignite-body").innerHTML = empty;
+      el("radar-col-warn-body").innerHTML = empty;
+      renderBottomUpSection();
+      return;
+    }
+
+    // Col 1: 🔥 主力大錢主戰場 Top 5 (+Δ%p with positive return)
+    let col1 = list.filter((s) => {
+      const m = getActiveM(s);
+      return m.weighted_ret_pct > 0 && m.share_delta_pp > 0;
+    }).sort((a, b) => getActiveM(b).share_delta_pp - getActiveM(a).share_delta_pp);
+    if (col1.length < 5) {
+      const have = new Set(col1.map((x) => x.id));
+      const fallback = list.filter((s) => !have.has(s.id) && getActiveM(s).weighted_ret_pct > 0)
+        .sort((a, b) => getActiveM(b).turn_yi - getActiveM(a).turn_yi);
+      col1 = col1.concat(fallback);
+    }
+    col1 = col1.slice(0, 5);
+    const col1MegaTop = new Set(col1.slice(0, 2).filter((s) => getActiveM(s).share_pct >= 7.0).map((s) => s.id));
+
+    // Col 2: 🚀 低基期點火急先鋒 Top 5 (share_ratio_20d * breadth weighting)
+    const col2 = list.filter((s) => {
+      if (col1MegaTop.has(s.id)) return false;
+      const m = getActiveM(s);
+      return m.weighted_ret_pct > 0 && m.breadth_pct >= 50 && m.share_ratio_20d >= 1.10;
+    }).sort((a, b) => {
+      const ma = getActiveM(a), mb = getActiveM(b);
+      const sa = ma.share_ratio_20d * (0.7 + 0.3 * (ma.breadth_pct / 100));
+      const sb = mb.share_ratio_20d * (0.7 + 0.3 * (mb.breadth_pct / 100));
+      return sb - sa;
+    }).slice(0, 5);
+
+    // Col 3: 💥 爆量殺盤 (up to 3) + ❄️ 縮量退潮 (fill to 5)
+    const dumpList = list.filter((s) => {
+      const m = getActiveM(s);
+      return m.weighted_ret_pct <= -0.3 && (m.share_ratio_20d >= 1.12 || m.turn_rvol_20d >= 1.15);
+    }).sort((a, b) => getActiveM(b).turn_yi - getActiveM(a).turn_yi).slice(0, 3);
+    const dumpSet = new Set(dumpList.map((s) => s.id));
+    const fadeList = list.filter((s) => !dumpSet.has(s.id))
+      .sort((a, b) => getActiveM(a).share_ratio_20d - getActiveM(b).share_ratio_20d)
+      .slice(0, Math.max(0, 5 - dumpList.length));
+    const col3 = dumpList.map((s) => ({ s, warnType: "dump" })).concat(fadeList.map((s) => ({ s, warnType: "fade" })));
+
+    el("radar-col-main-body").innerHTML = col1.length
+      ? col1.map((s, i) => renderRadarCard(s, i)).join("")
+      : `<div class="empty-box" style="padding:26px 12px;">今日無價漲且比重正成長之族群</div>`;
+    el("radar-col-ignite-body").innerHTML = col2.length
+      ? col2.map((s, i) => renderRadarCard(s, i)).join("")
+      : `<div class="empty-box" style="padding:26px 12px;">今日無符合 ≥1.1x 且廣度 ≥50% 之點火族群</div>`;
+    el("radar-col-warn-body").innerHTML = col3.length
+      ? col3.map((it, i) => renderRadarCard(it.s, i, { warnType: it.warnType })).join("")
+      : `<div class="empty-box" style="padding:26px 12px;">今日無顯著退潮或殺盤族群</div>`;
+
+    bindCards(el("radar-col-main-body"));
+    bindCards(el("radar-col-ignite-body"));
+    bindCards(el("radar-col-warn-body"));
+    renderBottomUpSection();
+  }
+
+  function renderBottomUpSection() {
+    const stocks = state.raw.stocks;
+    const dates = state.raw.meta.dates;
+    const nDays = dates.length;
+    const tEnd = nDays - 1;
+    const w = state.horizon;
+    const startIdx = Math.max(0, tEnd - w + 1);
+    const baseIdx = Math.max(0, tEnd - w);
+    const days = tEnd - startIdx + 1;
+    const s20Start = Math.max(0, tEnd - 19);
+    const days20 = Math.max(1, tEnd - s20Start + 1);
+
+    let pStart, pEnd;
+    if (w === 1) { pStart = Math.max(0, tEnd - 5); pEnd = tEnd; }
+    else if (w === 5) { pStart = Math.max(0, tEnd - 19); pEnd = tEnd + 1; }
+    else { pStart = Math.max(0, tEnd - 39); pEnd = Math.max(pStart + 1, tEnd - 19); }
+    const pDays = Math.max(1, pEnd - pStart);
+
+    const rows = [];
+    for (const [sid, st] of Object.entries(stocks)) {
+      if (state.ex2330 && sid === "2330") continue;
+      if (state.exFin && st.fin === 1) continue;
+      const cs = st.c, ts = st.t;
+      const cEnd = cs[tEnd], cBase = cs[baseIdx];
+      if (cEnd == null || cBase == null || cBase <= 0) continue;
+      const retW = (cEnd / cBase - 1) * 100;
+      if (retW <= 0) continue;
+
+      let sumW = 0, sumP = 0, sum20 = 0;
+      for (let i = startIdx; i <= tEnd; i++) sumW += ts[i] || 0;
+      for (let i = pStart; i < pEnd; i++) sumP += ts[i] || 0;
+      for (let i = s20Start; i <= tEnd; i++) sum20 += ts[i] || 0;
+
+      const avgTurnYi = (sumW / days) / 100;
+      const baseTurnYi = (sumP / pDays) / 100;
+      const avg20Yi = (sum20 / days20) / 100;
+      const deltaYi = avgTurnYi - baseTurnYi;
+      const rvol = avg20Yi > 0.01 ? avgTurnYi / avg20Yi : 1;
+
+      if (state.buMode === "rvol" && avgTurnYi < 2.0) continue;
+      if (state.buMode !== "rvol" && avgTurnYi < 0.5) continue;
+
+      const g = st.g;
+      const hEv = getStockHorizonEval(st);
+      const isSweet = Boolean(hEv && hEv.ss);
+      const isInv = Boolean(g && g.inv);
+      if (state.buMode === "sweet" && !isSweet && !isInv) continue;
+
+      rows.push({
+        id: sid, name: st.n, close: cEnd, ret: retW, avgTurnYi, deltaYi, rvol,
+        score: g && g.sc != null ? g.sc : null,
+        inv: isInv, ss: isSweet,
+        zone: hEv ? hEv.z : "NA",
+        dist_l: hEv ? hEv.dl : null,
+        oc: st.oc || 0,
+      });
+    }
+
+    if (state.buMode === "rvol") rows.sort((a, b) => b.rvol - a.rvol);
+    else if (state.buMode === "turn") rows.sort((a, b) => b.avgTurnYi - a.avgTurnYi);
+    else if (state.buMode === "sweet") rows.sort((a, b) => ((b.ss ? 1 : 0) - (a.ss ? 1 : 0)) || (b.deltaYi - a.deltaYi));
+    else rows.sort((a, b) => b.deltaYi - a.deltaYi);
+
+    const top30 = rows.slice(0, 30);
+    const top30Set = new Set(top30.map((r) => r.id));
+    el("bu-count-badge").textContent = `${top30.length} 檔`;
+
+    // Build reverse stock -> sector index for quick display & cluster inference
+    const allSecs = state.computedSectors;
+    const stockToSecs = new Map();
+    const clusters = [];
+    for (const s of allSecs) {
+      const hits = [];
+      let effHits = 0;
+      for (const sid of s.stock_ids) {
+        if (top30Set.has(sid)) {
+          hits.push(sid);
+          const isMega = s.kind === "official" && ((stocks[sid] && stocks[sid].oc) || 0) >= 15;
+          effHits += isMega ? 0.35 : 1.0;
+        }
+        if (!stockToSecs.has(sid)) stockToSecs.set(sid, []);
+        stockToSecs.get(sid).push(s);
+      }
+      if (hits.length >= 2) {
+        const density = hits.length / Math.max(1, s.count);
+        const score = effHits * Math.sqrt(density);
+        clusters.push({ sec: s, hits, density, score });
+      }
+    }
+    clusters.sort((a, b) => b.score - a.score);
+    const topClusters = clusters.slice(0, 8);
+
+    el("bu-clusters").innerHTML = topClusters.length
+      ? topClusters.map((cl) => {
+        const nmStr = cl.hits.slice(0, 4).map((id) => (stocks[id] ? stocks[id].n : id)).join("、");
+        const kLbl = cl.sec.kind === "theme" ? "題材" : (cl.sec.kind === "custom" ? "自訂" : "官方");
+        return `<button type="button" class="bu-cluster-card" data-open-sec="${escHtml(cl.sec.id)}">
+          <div class="bu-cc-head">
+            <span class="bu-cc-name">${escHtml(cl.sec.name)}</span>
+            <span class="bu-cc-hits tabular">${kLbl}・命中 ${cl.hits.length} 檔 (${Math.round(cl.density * 100)}%)</span>
+          </div>
+          <div class="bu-cc-stks">${escHtml(nmStr)}${cl.hits.length > 4 ? "…" : ""}</div>
+        </button>`;
+      }).join("")
+      : `<div class="text-muted" style="font-size:12px;">目前 Top 30 吸金股無明顯重疊族群（至少需 2 檔命中）。</div>`;
+
+    el("bu-clusters").querySelectorAll("[data-open-sec]").forEach((btn) => {
+      btn.onclick = () => openDrawer(btn.dataset.openSec);
+    });
+
+    const tb = el("bu-tbody");
+    if (!top30.length) {
+      tb.innerHTML = `<tr><td colspan="9" class="empty-box">目前條件下無符合吸金個股</td></tr>`;
+      return;
+    }
+    tb.innerHTML = top30.map((r, i) => {
+      const zShort = ZONE_SHORT[r.zone] || "不適用";
+      const zTxt = r.dist_l != null && (r.zone === "EXTREME_LOW" || r.zone === "BELOW_L" || r.zone === "L_TO_MID")
+        ? `${zShort} ${r.dist_l > 0 ? "+" : ""}${r.dist_l.toFixed(1)}%`
+        : zShort;
+      const secs = (stockToSecs.get(r.id) || [])
+        .sort((a, b) => (b.kind === "theme" ? 1 : 0) - (a.kind === "theme" ? 1 : 0))
+        .slice(0, 3);
+      const secHtml = secs.map((sc) => `<button type="button" class="bu-sec-chip ${sc.kind === "theme" ? "theme" : ""}" data-open-sec="${escHtml(sc.id)}">${escHtml(sc.name)}</button>`).join("");
+      return `<tr>
+        <td class="center tabular text-muted">${i + 1}</td>
+        <td class="left">
+          <strong class="tabular">${escHtml(r.id)}</strong> ${escHtml(r.name)}
+          ${r.ss ? `<span class="badge ss-badge" style="margin-left:3px;">★</span>` : ""}
+          ${(!r.ss && r.inv) ? `<span class="badge inv-badge" style="margin-left:3px;">投</span>` : ""}
+        </td>
+        <td class="tabular">${r.close.toFixed(2)}</td>
+        <td class="tabular ${retClass(r.ret)}"><strong>${fmtPct(r.ret, 2)}</strong></td>
+        <td class="tabular"><strong>${fmtYi(r.avgTurnYi)}</strong></td>
+        <td class="tabular ${r.deltaYi >= 0 ? "text-up" : "text-down"}"><strong>${r.deltaYi > 0 ? "+" : ""}${r.deltaYi.toFixed(1)}</strong></td>
+        <td class="tabular ${r.rvol >= 1.5 ? "text-up" : ""}"><strong>${r.rvol.toFixed(2)}x</strong></td>
+        <td class="center tabular">
+          ${r.score != null ? `<strong>${r.score.toFixed(2)}</strong>` : "—"}
+          <div style="margin-top:2px;"><span class="zone-pill zone-${escHtml(r.zone)}">${escHtml(zTxt)}</span></div>
+        </td>
+        <td class="left"><div class="bu-sec-chips">${secHtml || `<span class="text-light">—</span>`}</div></td>
+      </tr>`;
+    }).join("");
+
+    tb.querySelectorAll("[data-open-sec]").forEach((btn) => {
+      btn.onclick = () => openDrawer(btn.dataset.openSec);
+    });
   }
 
   /* ================= SQUARIFIED TREEMAP ================= */
@@ -653,10 +1100,17 @@
 
   function renderTreemap() {
     const wrap = el("treemap-container");
-    const list = getTrackSectors();
+    let list = getTrackSectors();
+    const isDelta = state.tmArea === "delta";
+    if (isDelta) {
+      list = list.filter((s) => getActiveM(s).share_delta_pp > 0.01 && getActiveM(s).weighted_ret_pct > 0);
+      el("tm-desc").textContent = "區塊面積＝當期新增吸金比重（+Δ%p > 0 且價漲）；放大今日真正新湧入資金的強勢族群，較大區塊內直接顯示領頭股。";
+    } else {
+      el("tm-desc").textContent = "區塊面積＝細產業佔全市場去重成交金額比重（%）；較大區塊內直接顯示領頭吸金股，點擊展開成分股與《格局》甜蜜點明細。";
+    }
     el("tm-count-badge").textContent = `${list.length} 個族群`;
     if (!list.length) {
-      wrap.innerHTML = `<div class="empty-box">目前篩選條件下無符合的細產業${state.track === "custom" ? "（請點擊右上「＋ 自訂」建立個人族群）" : ""}</div>`;
+      wrap.innerHTML = `<div class="empty-box">目前篩選條件下無符合的細產業${isDelta ? "（可切回「面積：總成交比重」檢視全部族群）" : (state.track === "custom" ? "（請點擊右上「＋ 自訂」建立個人族群）" : "")}</div>`;
       el("tm-legend").innerHTML = "";
       return;
     }
@@ -664,11 +1118,13 @@
     const W = wrap.clientWidth || 1200;
     const H = wrap.clientHeight || 580;
 
-    // Limit extreme flat official treemap to top 120 by share for legibility when viewing >150 nodes
-    let displayList = [...list].sort((a, b) => getActiveM(b).share_pct - getActiveM(a).share_pct);
+    const areaOf = (s) => isDelta ? Math.max(getActiveM(s).share_delta_pp, 0.01) : Math.max(getActiveM(s).share_pct, 0.01);
+
+    // Limit extreme flat official treemap to top 120 by area metric for legibility when viewing >150 nodes
+    let displayList = [...list].sort((a, b) => areaOf(b) - areaOf(a));
     let truncatedNote = "";
     if (displayList.length > 120) {
-      truncatedNote = `（為維持清晰度，顯示成交比重前 120 大／共 ${displayList.length} 個；完整清單請切換至「輪動排行榜」）`;
+      truncatedNote = `（為維持清晰度，顯示${isDelta ? "新增吸金" : "成交比重"}前 120 大／共 ${displayList.length} 個；完整清單請切換至「輪動排行榜」）`;
       displayList = displayList.slice(0, 120);
     }
 
@@ -678,7 +1134,7 @@
       for (const s of displayList) {
         const gName = s.parent_name || "其他";
         if (!grpMap.has(gName)) grpMap.set(gName, []);
-        grpMap.get(gName).push(Object.assign({ _area: Math.max(getActiveM(s).share_pct, 0.01) }, s));
+        grpMap.get(gName).push(Object.assign({ _area: areaOf(s) }, s));
       }
       const groups = [];
       for (const [gName, items] of grpMap.entries()) {
@@ -698,7 +1154,7 @@
         html += `</div>`;
       }
     } else {
-      const flat = displayList.map((s) => Object.assign({ _area: Math.max(getActiveM(s).share_pct, 0.01) }, s));
+      const flat = displayList.map((s) => Object.assign({ _area: areaOf(s) }, s));
       html = renderTilesHtml(squarify(flat, 0, 0, W, H));
     }
     wrap.innerHTML = html;
@@ -737,26 +1193,44 @@
 
   function renderTilesHtml(rects) {
     let html = "";
+    const stocks = state.raw.stocks;
+    const isDelta = state.tmArea === "delta";
     for (const r of rects) {
       if (r.w < 6 || r.h < 6) continue;
       const s = r.item;
       const m = getActiveM(s);
       const col = colorForTile(s);
       const ssCnt = getSweetCount(s);
+      const ssSet = new Set(getSweetIds(s));
       const showText = r.w >= 46 && r.h >= 30;
       const showVal = r.w >= 44 && r.h >= 42;
-      const showMeta = r.w >= 104 && r.h >= 78;
+      const showMeta = r.w >= 104 && r.h >= 74;
+      const showLeaders = r.w >= 115 && r.h >= 88 && (m.leaders || []).length > 0;
       const showSs = ssCnt > 0 && r.w >= 76 && r.h >= 56;
       const fSize = r.w >= 130 && r.h >= 85 ? 13 : (r.w >= 82 && r.h >= 54 ? 11.5 : 10);
       const mainVal = state.tmColor === "ret" ? fmtPct(m.weighted_ret_pct, 2) : `${m.share_ratio_20d.toFixed(2)}x`;
+      const metaLine = isDelta
+        ? `增量 +${m.share_delta_pp.toFixed(2)}%p・比重 ${m.share_pct.toFixed(2)}%`
+        : `比重 ${m.share_pct.toFixed(2)}%・廣度 ${Math.round(m.breadth_pct)}%`;
       const padTopStyle = showSs ? "padding-top:16px;" : "";
+      let leadersLine = "";
+      if (showLeaders) {
+        const takeN = (r.w >= 190 && r.h >= 115) ? 3 : 2;
+        const txt = m.leaders.slice(0, takeN).map((ld) => {
+          const st = stocks[ld.id];
+          const nm = st ? st.n : ld.id;
+          return `${escHtml(nm)} ${ld.r > 0 ? "+" : ""}${ld.r.toFixed(1)}%${ssSet.has(ld.id) ? "★" : ""}`;
+        }).join(" · ");
+        leadersLine = `<div class="tm-leaders tabular">${txt}</div>`;
+      }
       html += `
         <div class="tm-tile" data-sec-id="${escHtml(s.id)}"
              style="left:${r.x.toFixed(1)}px;top:${r.y.toFixed(1)}px;width:${r.w.toFixed(1)}px;height:${r.h.toFixed(1)}px;background:${col.bg};color:${col.fg};${padTopStyle}">
           ${showSs ? `<span class="tm-ss">★${ssCnt}</span>` : ""}
           ${showText ? `<div class="tm-name" style="font-size:${fSize}px;">${escHtml(s.name)}</div>` : ""}
           ${showVal ? `<div class="tm-val tabular" style="font-size:${Math.max(10, fSize - 0.5)}px;">${mainVal}</div>` : ""}
-          ${showMeta ? `<div class="tm-meta tabular">比重 ${m.share_pct.toFixed(2)}%・廣度 ${Math.round(m.breadth_pct)}%</div>` : ""}
+          ${showMeta ? `<div class="tm-meta tabular">${metaLine}</div>` : ""}
+          ${leadersLine}
         </div>`;
     }
     return html;
@@ -791,12 +1265,22 @@
           const m = getActiveM(s);
           return m.share_ratio_20d >= 1.2 && m.weighted_ret_pct > 0 && m.breadth_pct >= 50;
         });
+      case "day1":
+        return list.filter((s) => {
+          const m = getActiveM(s);
+          return s.inflow_streak === 1 && m.share_ratio_20d >= 1.15 && m.weighted_ret_pct > 0;
+        });
       case "sweet":
-        return list.filter((s) => getSweetCount(s) > 0 && getActiveM(s).share_ratio_20d >= 1.0 && getActiveM(s).weighted_ret_pct >= 0);
+        return list.filter((s) => getSweetCount(s) > 0 && (getActiveM(s).share_ratio_20d >= 1.0 || getActiveM(s).share_delta_pp > 0.1) && getActiveM(s).weighted_ret_pct >= 0);
       case "breadth":
         return list.filter((s) => getActiveM(s).breadth_pct >= 70);
       case "cold_gem":
         return list.filter((s) => s.quadrant === "COLD_BASE" && getSweetCount(s) > 0);
+      case "dump":
+        return list.filter((s) => {
+          const m = getActiveM(s);
+          return m.weighted_ret_pct <= -0.3 && (m.share_ratio_20d >= 1.12 || m.turn_rvol_20d >= 1.15);
+        });
       case "outflow":
         return list.filter((s) => getActiveM(s).share_ratio_20d <= 0.85 || s.quadrant === "OUTFLOW_FADE");
       default:
@@ -826,10 +1310,13 @@
       if (k === "sweet_count") { va = getSweetCount(a); vb = getSweetCount(b); }
       else if (k === "turn_yi") { va = ma.turn_yi; vb = mb.turn_yi; }
       else if (k === "share_pct") { va = ma.share_pct; vb = mb.share_pct; }
+      else if (k === "share_delta_pp") { va = ma.share_delta_pp; vb = mb.share_delta_pp; }
       else if (k === "share_ratio_20d") { va = ma.share_ratio_20d; vb = mb.share_ratio_20d; }
+      else if (k === "inflow_streak") { va = a.inflow_streak || 0; vb = b.inflow_streak || 0; }
+      else if (k === "median_rvol") { va = ma.median_rvol || 0; vb = mb.median_rvol || 0; }
       else if (k === "weighted_ret_pct") { va = ma.weighted_ret_pct; vb = mb.weighted_ret_pct; }
       else if (k === "breadth_pct") { va = ma.breadth_pct; vb = mb.breadth_pct; }
-      else { va = ma.share_ratio_20d; vb = mb.share_ratio_20d; }
+      else { va = ma.share_delta_pp; vb = mb.share_delta_pp; }
       return (va - vb) * dir;
     });
     return list;
@@ -843,7 +1330,7 @@
     });
     const tb = el("lb-tbody");
     if (!rows.length) {
-      tb.innerHTML = `<tr><td colspan="9" class="empty-box">目前篩選條件下無符合族群</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="11" class="empty-box">目前篩選條件下無符合族群</td></tr>`;
       return;
     }
 
@@ -856,13 +1343,18 @@
       const upPct = (m.up_count / n) * 100;
       const flPct = (m.flat_count / n) * 100;
       const dnPct = (m.down_count / n) * 100;
-      const leadersHtml = (m.leaders || []).map((ld) => {
+      const leadersHtml = (m.leaders || []).slice(0, 3).map((ld) => {
         const st = stocks[ld.id];
         const nm = st ? st.n : ld.id;
         return `<div><span class="text-muted tabular">${escHtml(ld.id)}</span> <strong>${escHtml(nm)}</strong> <span class="tabular ${retClass(ld.r)}">${fmtPct(ld.r, 1)}</span></div>`;
       }).join("");
       const kindCls = s.kind === "theme" ? "theme" : (s.kind === "custom" ? "custom" : "");
       const kindTxt = s.kind === "theme" ? "題材" : (s.kind === "custom" ? "自訂" : "官方");
+      const top1Obj = stocks[m.top1_id];
+      const top1Nm = top1Obj ? top1Obj.n : m.top1_id;
+      const purityNote = (m.top1_share_pct >= 55 && s.count >= 3)
+        ? `<div class="purity-pill purity-warn" style="margin-top:2px;">⚠️ ${escHtml(top1Nm)} ${m.top1_share_pct.toFixed(0)}%</div>`
+        : `<div class="text-muted tabular" style="font-size:10.5px;margin-top:2px;">首股 ${m.top1_share_pct != null ? m.top1_share_pct.toFixed(0) : "—"}%</div>`;
 
       return `<tr data-sec-id="${escHtml(s.id)}">
         <td class="center tabular text-muted">${idx + 1}</td>
@@ -881,6 +1373,11 @@
         <td class="tabular">
           <strong class="${m.share_ratio_20d >= 1.1 ? "text-up" : (m.share_ratio_20d <= 0.9 ? "text-down" : "text-flat")}">${m.share_ratio_20d.toFixed(2)}x</strong>
           <div style="font-size:11px;" class="${m.share_delta_pp > 0 ? "text-up" : (m.share_delta_pp < 0 ? "text-down" : "text-flat")}">${m.share_delta_pp > 0 ? "+" : ""}${m.share_delta_pp.toFixed(2)}%p</div>
+        </td>
+        <td class="center">${heatStripHtml(s)}</td>
+        <td class="center tabular">
+          <strong class="${(m.median_rvol || 1) >= 1.2 ? "text-up" : ""}">${m.median_rvol != null ? m.median_rvol.toFixed(2) : "—"}x</strong>
+          ${purityNote}
         </td>
         <td class="tabular">
           <strong class="${retClass(m.weighted_ret_pct)}">${fmtPct(m.weighted_ret_pct, 2)}</strong>
@@ -913,7 +1410,7 @@
   function exportLeaderboardCsv() {
     const rows = getLeaderboardRows();
     const w = state.horizon;
-    const hdr = ["排名", "分類軌道", "上層分類", "細產業名稱", "家數", "象限", `${w}D成交值(億)`, "成交比重(%)", "比重增減(%p)", "吸金倍數(vs20MA)", "加權漲跌(%)", "等權漲跌(%)", "上漲廣度(%)", "漲家數", "跌家數", "雙軸甜蜜點數", "值得投資數", "格局均分"];
+    const hdr = ["排名", "分類軌道", "上層分類", "細產業名稱", "家數", "象限", `${w}D成交值(億)`, "成交比重(%)", "比重增減(%p)", "吸金倍數(vs20MA)", "連吸金日數", "連退潮日數", "中位量比", "首股佔比(%)", "加權漲跌(%)", "等權漲跌(%)", "上漲廣度(%)", "漲家數", "跌家數", "雙軸甜蜜點數", "值得投資數", "格局均分"];
     const lines = [hdr.join(",")];
     rows.forEach((s, idx) => {
       const m = getActiveM(s);
@@ -921,6 +1418,7 @@
       const vals = [
         idx + 1, s.kind, s.parent_name, s.name, s.count, qm.label,
         m.turn_yi, m.share_pct, m.share_delta_pp, m.share_ratio_20d,
+        s.inflow_streak || 0, s.outflow_streak || 0, m.median_rvol != null ? m.median_rvol : "", m.top1_share_pct != null ? m.top1_share_pct : "",
         m.weighted_ret_pct, m.ew_ret_pct, m.breadth_pct, m.up_count, m.down_count,
         getSweetCount(s), s.investable_count, s.geju_avg_score != null ? s.geju_avg_score : "",
       ].map((v) => `"${String(v).replace(/"/g, '""')}"`);
@@ -1461,7 +1959,7 @@
   function switchTab(tab) {
     state.activeTab = tab;
     document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-    ["treemap", "leaderboard", "quadrant", "glossary"].forEach((t) => {
+    ["radar", "treemap", "leaderboard", "quadrant", "glossary"].forEach((t) => {
       el(`view-${t}`).classList.toggle("hidden", t !== tab);
     });
     renderAll();
@@ -1475,12 +1973,16 @@
     document.querySelectorAll("#horizon-seg .seg-btn").forEach((b) => b.classList.toggle("active", Number(b.dataset.horizon) === state.horizon));
     document.querySelectorAll("#val-horizon-seg .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.vh === state.valHorizon));
     document.querySelectorAll("#preset-bar .preset-btn").forEach((b) => b.classList.toggle("active", b.dataset.preset === state.lbPreset));
+    document.querySelectorAll("#tm-area-seg .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.tma === state.tmArea));
+    document.querySelectorAll("#bu-mode-seg .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.bum === state.buMode));
     el("lbl-ex2330").classList.toggle("checked", state.ex2330);
     el("lbl-exfin").classList.toggle("checked", state.exFin);
+    el("lbl-pure").classList.toggle("checked", state.pureMode);
     el("lbl-quad-sweet").classList.toggle("checked", state.quadSweetOnly);
 
     renderHeaderAndKpis();
-    if (state.activeTab === "treemap") renderTreemap();
+    if (state.activeTab === "radar") renderRadarView();
+    else if (state.activeTab === "treemap") renderTreemap();
     else if (state.activeTab === "leaderboard") renderLeaderboard();
     else if (state.activeTab === "quadrant") renderQuadrantView();
     else if (state.activeTab === "glossary") renderGlossary();
@@ -1511,6 +2013,7 @@
     });
     el("chk-ex2330").onchange = (e) => { state.ex2330 = e.target.checked; rebuildComputed(); renderAll(); };
     el("chk-exfin").onchange = (e) => { state.exFin = e.target.checked; rebuildComputed(); renderAll(); };
+    el("chk-pure").onchange = (e) => { state.pureMode = e.target.checked; rebuildComputed(); renderAll(); };
     el("sel-min-turn").onchange = (e) => { state.minTurnYi = Number(e.target.value); renderAll(); };
 
     let searchTimer = null;
@@ -1525,6 +2028,20 @@
       renderAll();
     };
 
+    document.querySelectorAll("#bu-mode-seg .seg-btn").forEach((b) => {
+      b.onclick = () => {
+        state.buMode = b.dataset.bum;
+        document.querySelectorAll("#bu-mode-seg .seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+        renderBottomUpSection();
+      };
+    });
+    document.querySelectorAll("#tm-area-seg .seg-btn").forEach((b) => {
+      b.onclick = () => {
+        state.tmArea = b.dataset.tma;
+        document.querySelectorAll("#tm-area-seg .seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+        renderTreemap();
+      };
+    });
     document.querySelectorAll("#tm-group-seg .seg-btn").forEach((b) => {
       b.onclick = () => {
         state.tmGroup = b.dataset.tmg;
