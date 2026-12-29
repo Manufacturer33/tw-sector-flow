@@ -15,7 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC = os.path.join(ROOT, "static")
 SITE = os.path.join(ROOT, "site")
 DATA_SRC = os.path.join(ROOT, "data", "sector_flow.json")
-ASSETS = ["app.js", "style.css", "api-shim.js", "favicon.svg"]
+ASSETS = ["app.js", "style.css", "api-shim.js", "favicon.svg", "favicon.png", "apple-touch-icon.png"]
 
 
 def main() -> None:

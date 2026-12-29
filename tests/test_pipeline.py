@@ -86,6 +86,9 @@ class TestTaxonomyAndData(unittest.TestCase):
         if os.path.isdir(site_dir):
             self.assertTrue(os.path.exists(os.path.join(site_dir, "index.html")))
             self.assertTrue(os.path.exists(os.path.join(site_dir, "api-shim.js")))
+            self.assertTrue(os.path.exists(os.path.join(site_dir, "favicon.svg")))
+            self.assertTrue(os.path.exists(os.path.join(site_dir, "favicon.png")))
+            self.assertTrue(os.path.exists(os.path.join(site_dir, "apple-touch-icon.png")))
             self.assertTrue(os.path.exists(os.path.join(site_dir, "data", "sector_flow.json")))
             self.assertTrue(os.path.exists(os.path.join(site_dir, ".nojekyll")))
 
