@@ -33,6 +33,18 @@ OUT_PATH = os.path.join(DATA_DIR, "sector_flow.json")
 TW_TZ = dt.timezone(dt.timedelta(hours=8))
 QUAD_MID_X = 55.0
 MAX_DATES = 60
+DEFAULT_MIN_STK_TURN_YI = 0.30  # NT$3,000 萬 / 日
+
+
+def _surge_thresholds(w: int) -> Tuple[float, float]:
+    """Return (strong_pct, explosive_pct) thresholds scaled by trading-day window w."""
+    if w == 1:
+        return (5.0, 9.5)
+    if w == 3:
+        return (8.0, 15.0)
+    if w == 5:
+        return (10.0, 20.0)
+    return (18.0, 35.0)
 
 
 def eval_geju_horizon(close: Optional[float], investable: bool, base_conf: str, h: Optional[dict]) -> Optional[dict]:
@@ -115,6 +127,7 @@ def _compute_window_metrics(
     mkt_turn_m: List[float],
     w: int,
     t_end: int,
+    min_stk_yi: float = DEFAULT_MIN_STK_TURN_YI,
 ) -> dict:
     """Compute window [t_end - w + 1 .. t_end] metrics ending at index t_end (inclusive)."""
     start_idx = max(0, t_end - w + 1)
@@ -133,7 +146,7 @@ def _compute_window_metrics(
         p_turn = sector_turn_m[p_start:p_end]
         p_mkt = mkt_turn_m[p_start:p_end]
         base_share = (sum(p_turn) / sum(p_mkt) * 100.0) if sum(p_mkt) > 0 else share_pct
-    elif w == 5:
+    elif w in (3, 5):
         p_start, p_end = max(0, t_end - 19), t_end + 1
         p_turn = sector_turn_m[p_start:p_end]
         p_mkt = mkt_turn_m[p_start:p_end]
@@ -150,6 +163,7 @@ def _compute_window_metrics(
 
     # 20D trailing baselines for ratio metrics
     s20_start = max(0, t_end - 19)
+    days_20 = max(1, t_end - s20_start + 1)
     s20_turn = sector_turn_m[s20_start : t_end + 1]
     s20_mkt = mkt_turn_m[s20_start : t_end + 1]
     share_20d = (sum(s20_turn) / sum(s20_mkt) * 100.0) if sum(s20_mkt) > 0 else share_pct
@@ -159,31 +173,33 @@ def _compute_window_metrics(
     share_ratio_20d = (share_pct / share_20d) if share_20d > 0.0001 else 1.0
     turn_rvol_20d = (avg_turn_w_m / avg_turn_20d_m) if avg_turn_20d_m > 0.01 else 1.0
 
-    # Returns, breadth, purity/concentration, leaders, and laggards
+    # Sector-wide concentration & weighted return (kept across all constituents for flow lens accuracy)
+    max_tw = -1.0
+    top1_id = ""
+    w_num = 0.0
+    w_den = 0.0
+    strong_th, explosive_th = _surge_thresholds(w)
+
+    # Liquid stock subset for equal-weight price surge lens: max(avg_w_yi, avg_20_yi) >= min_stk_yi
+    eval_perf: List[dict] = []
+    all_rets: List[float] = []
+    st_rvols: List[float] = []
     up_cnt = 0
     flat_cnt = 0
     down_cnt = 0
     strong_up = 0
-    limit_up = 0
-    rets: List[float] = []
-    st_rvols: List[float] = []
-    w_num = 0.0
-    w_den = 0.0
-    max_tw = -1.0
-    top1_id = ""
-    stock_perf: List[Tuple[str, float, float]] = []
+    explosive_cnt = 0
 
-    days_20 = max(1, t_end - s20_start + 1)
     for sid in s_ids:
         cs = closes_map[sid]
         ts = turns_map[sid]
         c_end = cs[t_end]
         c_base = cs[base_idx]
         t_w = sum(ts[start_idx : t_end + 1])
-        st_avg20 = sum(ts[s20_start : t_end + 1]) / days_20
-        st_avg_w = t_w / max(1, days)
-        if st_avg20 > 0.05:
-            st_rvols.append(st_avg_w / st_avg20)
+        t_20 = sum(ts[s20_start : t_end + 1])
+        avg_w_yi = (t_w / max(1, days)) / 100.0
+        avg_20_yi = (t_20 / days_20) / 100.0
+
         if t_w > max_tw:
             max_tw = t_w
             top1_id = sid
@@ -193,45 +209,81 @@ def _compute_window_metrics(
         elif w == 1 and t_end == 0:
             ret = 0.0
         else:
-            # Find first valid close inside window if base missing
             ret = 0.0
             for k in range(base_idx, t_end + 1):
                 if cs[k] is not None and cs[k] > 0 and c_end is not None:
                     ret = (c_end / cs[k] - 1.0) * 100.0
                     break
-        rets.append(ret)
+
+        w_num += ret * max(t_w, 0.0)
+        w_den += max(t_w, 0.0)
+        all_rets.append(ret)
+
+        if max(avg_w_yi, avg_20_yi) < min_stk_yi:
+            continue
+
+        st_rvol = round(avg_w_yi / avg_20_yi, 2) if avg_20_yi > 0.005 else 1.0
+        st_rvols.append(st_rvol)
+
+        # Single-day return at t_end
+        r1 = 0.0
+        if t_end >= 1 and cs[t_end] is not None and cs[t_end - 1] is not None and cs[t_end - 1] > 0:
+            r1 = (cs[t_end] / cs[t_end - 1] - 1.0) * 100.0
+
+        # Limit-up days inside [start_idx .. t_end]
+        lu_days = 0
+        for k in range(start_idx, t_end + 1):
+            if k >= 1 and cs[k] is not None and cs[k - 1] is not None and cs[k - 1] > 0:
+                if (cs[k] / cs[k - 1] - 1.0) * 100.0 >= 9.5:
+                    lu_days += 1
+
         if ret > 0.01:
             up_cnt += 1
         elif ret < -0.01:
             down_cnt += 1
         else:
             flat_cnt += 1
-        if ret >= 5.0:
+        if ret >= strong_th:
             strong_up += 1
-        if w == 1 and ret >= 9.5:
-            limit_up += 1
-        elif w > 1 and ret >= 15.0:
-            limit_up += 1
-        w_num += ret * max(t_w, 0.0)
-        w_den += max(t_w, 0.0)
-        stock_perf.append((sid, round(ret, 2), round(t_w / 100.0, 2)))
+        if ret >= explosive_th or (w == 3 and lu_days >= 1 and ret >= 9.5):
+            explosive_cnt += 1
 
-    n_stks = len(s_ids)
-    w_ret = (w_num / w_den) if w_den > 0 else (sum(rets) / n_stks if n_stks else 0.0)
-    ew_ret = sum(rets) / n_stks if n_stks else 0.0
-    breadth = (up_cnt / n_stks * 100.0) if n_stks else 0.0
-    median_rvol = round(float(statistics.median(st_rvols)), 2) if st_rvols else 1.0
+        eval_perf.append({
+            "id": sid,
+            "r": round(ret, 2),
+            "r1": round(r1, 2),
+            "rv": st_rvol,
+            "t": round(avg_w_yi, 2),
+            "lu": lu_days,
+        })
+
+    n_all = len(s_ids)
+    n_act = len(eval_perf)
+    w_ret = (w_num / w_den) if w_den > 0 else (sum(all_rets) / n_all if n_all else 0.0)
     top1_share_pct = round((max_tw / sum_turn_m) * 100.0, 1) if (sum_turn_m > 0 and max_tw > 0) else 0.0
 
-    # Top 4 money-center leading stocks: prioritize positive return, then largest period turnover
-    lead_sorted = sorted(stock_perf, key=lambda x: (1 if x[1] > 0 else 0, x[2], x[1]), reverse=True)
-    leaders = [{"id": sid, "r": r, "t": t_yi} for sid, r, t_yi in lead_sorted[:4]]
+    if n_act > 0:
+        ew_ret = sum(p["r"] for p in eval_perf) / n_act
+        breadth = (up_cnt / n_act) * 100.0
+        median_rvol = round(float(statistics.median(st_rvols)), 2) if st_rvols else 1.0
+        exp_ratio = explosive_cnt / n_act
+        str_ratio = strong_up / n_act
+        surge_score = round(ew_ret + 25.0 * exp_ratio + 12.0 * str_ratio, 2)
+    else:
+        ew_ret = 0.0
+        breadth = 0.0
+        median_rvol = 0.0
+        surge_score = 0.0
 
-    # Top 3 weakest/draining stocks: prioritize negative return with largest turnover, else lowest return
-    lag_sorted = sorted(stock_perf, key=lambda x: (1 if x[1] < 0 else 0, x[2] if x[1] < 0 else -x[1], -x[1]), reverse=True)
-    laggards = [{"id": sid, "r": r, "t": t_yi} for sid, r, t_yi in lag_sorted[:3]]
+    # Price-first leaders (Top 4 by return %, tie-break self-RVOL then avg daily turnover)
+    leaders = sorted(eval_perf, key=lambda x: (x["r"], x["rv"], x["t"]), reverse=True)[:4]
+    # Turnover-first flow_leaders (Top 4 positive movers by avg daily turnover)
+    flow_leaders = sorted(eval_perf, key=lambda x: (1 if x["r"] > 0 else 0, x["t"], x["r"]), reverse=True)[:4]
+    # Weakest price laggards (Top 3 lowest return %)
+    laggards = sorted(eval_perf, key=lambda x: (x["r"], -x["rv"]))[:3]
 
     return {
+        "active_count": n_act,
         "turn_yi": round(turn_yi, 2),
         "avg_turn_yi": round(avg_turn_yi, 2),
         "share_pct": round(share_pct, 3),
@@ -243,13 +295,15 @@ def _compute_window_metrics(
         "top1_share_pct": top1_share_pct,
         "weighted_ret_pct": round(w_ret, 2),
         "ew_ret_pct": round(ew_ret, 2),
+        "surge_score": surge_score,
         "breadth_pct": round(breadth, 1),
         "up_count": up_cnt,
         "flat_count": flat_cnt,
         "down_count": down_cnt,
         "strong_up_count": strong_up,
-        "limit_up_count": limit_up,
+        "limit_up_count": explosive_cnt,
         "leaders": leaders,
+        "flow_leaders": flow_leaders,
         "laggards": laggards,
     }
 
@@ -300,33 +354,55 @@ def compute_sector_record(
         for t in range(n_days)
     ]
 
-    # Daily turnover-weighted return series (for 60D cumulative return curve)
+    # Daily turnover-weighted & equal-weight return series (liquid >= DEFAULT_MIN_STK_TURN_YI fallback all)
+    t_last = n_days - 1
+    s20_start = max(0, t_last - 19)
+    days_20 = max(1, t_last - s20_start + 1)
+    liquid_ids = [
+        sid for sid in active_ids
+        if (sum(turns_map[sid][s20_start : t_last + 1]) / days_20) / 100.0 >= DEFAULT_MIN_STK_TURN_YI
+    ]
+    ew_pool = liquid_ids if liquid_ids else active_ids
+
     s_wret_daily: List[float] = [0.0]
+    s_ewret_daily: List[float] = [0.0]
     for t in range(1, n_days):
         num = 0.0
         den = 0.0
-        ew_sum = 0.0
-        ew_cnt = 0
+        ew_all_sum = 0.0
+        ew_all_cnt = 0
+        ew_pool_sum = 0.0
+        ew_pool_cnt = 0
+        ew_pool_set = set(ew_pool)
         for sid in active_ids:
             c0 = closes_map[sid][t - 1]
             c1 = closes_map[sid][t]
             tw = turns_map[sid][t]
             if c0 is not None and c1 is not None and c0 > 0:
                 r = (c1 / c0 - 1.0) * 100.0
-                ew_sum += r
-                ew_cnt += 1
+                ew_all_sum += r
+                ew_all_cnt += 1
+                if sid in ew_pool_set:
+                    ew_pool_sum += r
+                    ew_pool_cnt += 1
                 if tw > 0:
                     num += r * tw
                     den += tw
         if den > 0:
             s_wret_daily.append(round(num / den, 3))
-        elif ew_cnt > 0:
-            s_wret_daily.append(round(ew_sum / ew_cnt, 3))
+        elif ew_all_cnt > 0:
+            s_wret_daily.append(round(ew_all_sum / ew_all_cnt, 3))
         else:
             s_wret_daily.append(0.0)
+        if ew_pool_cnt > 0:
+            s_ewret_daily.append(round(ew_pool_sum / ew_pool_cnt, 3))
+        elif ew_all_cnt > 0:
+            s_ewret_daily.append(round(ew_all_sum / ew_all_cnt, 3))
+        else:
+            s_ewret_daily.append(0.0)
 
-    t_last = n_days - 1
     m1 = _compute_window_metrics(active_ids, closes_map, turns_map, s_turn_m, s_share, mkt_turn_m, 1, t_last)
+    m3 = _compute_window_metrics(active_ids, closes_map, turns_map, s_turn_m, s_share, mkt_turn_m, 3, t_last)
     m5 = _compute_window_metrics(active_ids, closes_map, turns_map, s_turn_m, s_share, mkt_turn_m, 5, t_last)
     m20 = _compute_window_metrics(active_ids, closes_map, turns_map, s_turn_m, s_share, mkt_turn_m, 20, t_last)
 
@@ -337,21 +413,21 @@ def compute_sector_record(
     # 60D share percentile of latest day
     share_pctile_60d = _percentile_rank(s_share[-1], s_share) if s_share else 50.0
 
-    # 5-day daily heat strip & consecutive inflow/outflow streaks
+    # 5-day equal-weight daily heat strip & consecutive up/down streaks (never marks rising days green!)
     h_state: List[int] = []
     for t in range(n_days):
         lo = max(0, t - 19)
         seg = s_share[lo : t + 1]
         sh_ma20 = sum(seg) / len(seg) if seg else 0.0
         ratio_d = (s_share[t] / sh_ma20) if sh_ma20 > 0.0001 else 1.0
-        wret_d = s_wret_daily[t]
-        if ratio_d >= 1.10 and wret_d > 0.05:
+        ew_d = s_ewret_daily[t]
+        if ew_d >= 2.0 or (ew_d >= 1.0 and ratio_d >= 1.05):
             h_state.append(2)
-        elif (ratio_d >= 1.02 and wret_d >= 0.0) or (wret_d >= 1.5 and ratio_d >= 0.90):
+        elif ew_d >= 0.3:
             h_state.append(1)
-        elif ratio_d >= 1.15 and wret_d <= -0.5:
+        elif ew_d <= -2.0 or (ew_d <= -1.0 and ratio_d >= 1.10):
             h_state.append(-2)
-        elif ratio_d < 0.92 or wret_d < -0.5:
+        elif ew_d <= -0.3:
             h_state.append(-1)
         else:
             h_state.append(0)
@@ -399,6 +475,7 @@ def compute_sector_record(
         "stock_ids": active_ids,
         "count": len(active_ids),
         "m1": m1,
+        "m3": m3,
         "m5": m5,
         "m20": m20,
         "quad_x": qx,
@@ -412,6 +489,7 @@ def compute_sector_record(
         "share_series": [round(x, 3) for x in s_share],
         "turn_yi_series": [round(x / 100.0, 2) for x in s_turn_m],
         "daily_ret_series": s_wret_daily,
+        "ew_daily_ret_series": s_ewret_daily,
         "geju_avg_score": round(sum(scores) / len(scores), 2) if scores else None,
         "geju_scored_count": len(scores),
         "investable_count": inv_cnt,
@@ -609,6 +687,7 @@ def run_analyze() -> dict:
             "curr_est_year": curr_yr,
             "next_est_year": next_yr,
             "recommended_horizon": recommended_horizon,
+            "default_min_stk_turn_yi": DEFAULT_MIN_STK_TURN_YI,
             "sweet_spot_curr_total": ss_curr_total,
             "sweet_spot_next_total": ss_next_total,
             "quad_mid_x": QUAD_MID_X,
