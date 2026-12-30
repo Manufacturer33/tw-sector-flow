@@ -40,7 +40,7 @@
     <!-- Global Controls -->
     <section class="control-bar" aria-label="全域篩選條件">
       <div class="ctrl-group">
-        <span class="ctrl-label">主視角</span>
+        <span class="ctrl-label" data-term="ctrl_lens">主視角</span>
         <div class="seg" id="lens-seg">
           <button class="seg-btn active" data-lens="price">🎯 強勢漲幅 (去權值)</button>
           <button class="seg-btn" data-lens="flow">💰 大資金流向</button>
@@ -48,7 +48,7 @@
       </div>
 
       <div class="ctrl-group">
-        <span class="ctrl-label">分類軌道</span>
+        <span class="ctrl-label" data-term="ctrl_track">分類軌道</span>
         <div class="seg" id="track-seg">
           <button class="seg-btn active" data-track="theme">熱門題材</button>
           <button class="seg-btn" data-track="official">官方細產業</button>
@@ -59,7 +59,7 @@
       </div>
 
       <div class="ctrl-group">
-        <span class="ctrl-label">週期</span>
+        <span class="ctrl-label" data-term="ctrl_horizon">週期</span>
         <div class="seg" id="horizon-seg">
           <button class="seg-btn" data-horizon="1">當日 1D</button>
           <button class="seg-btn active" data-horizon="3">近 3 日</button>
@@ -69,7 +69,7 @@
       </div>
 
       <div class="ctrl-group">
-        <span class="ctrl-label" title="濾除成交金額過低的冷門殭屍股，但保留 20 日均量達標的一字漲停鎖死股">個股門檻</span>
+        <span class="ctrl-label" data-term="ctrl_min_turn" title="濾除成交金額過低的冷門殭屍股，但保留 20 日均量達標的一字漲停鎖死股">個股門檻</span>
         <select id="sel-min-stk-turn" class="ctrl-select" aria-label="個股最低日均成交金額門檻">
           <option value="0">不限成交額</option>
           <option value="0.1">&ge; 1,000 萬</option>
@@ -80,7 +80,7 @@
       </div>
 
       <div class="ctrl-group">
-        <span class="ctrl-label" title="切換《格局》雙年度估價基準；12～3 月建議觀察下年度預估">格局年度</span>
+        <span class="ctrl-label" data-term="ctrl_val_horizon" title="切換《格局》雙年度估價基準；12～3 月建議觀察下年度預估">格局年度</span>
         <div class="seg" id="val-horizon-seg">
           <button class="seg-btn horizon-gold" data-vh="curr" id="btn-vh-curr">2026E</button>
           <button class="seg-btn horizon-gold" data-vh="next" id="btn-vh-next">2027E</button>
@@ -89,13 +89,13 @@
 
       <div class="ctrl-group">
         <label class="toggle-chip" id="lbl-ex2330" title="自市場成交分母與各細產業中排除台積電（2330）">
-          <input type="checkbox" id="chk-ex2330" />排除台積電
+          <input type="checkbox" id="chk-ex2330" />排除台積電<span class="term-q" data-term="ctrl_ex2330" role="button" tabindex="0" aria-label="排除台積電說明">?</span>
         </label>
         <label class="toggle-chip" id="lbl-exfin" title="排除金融保險股">
-          <input type="checkbox" id="chk-exfin" />排除金融股
+          <input type="checkbox" id="chk-exfin" />排除金融股<span class="term-q" data-term="ctrl_exfin" role="button" tabindex="0" aria-label="排除金融股說明">?</span>
         </label>
         <label class="toggle-chip" id="lbl-pure" title="防範單一權值或跨超過15個官方細產業之大型集團股綁架族群：抑制跨界巨獸並將單一成分股成交權重上限設為 30%">
-          <input type="checkbox" id="chk-pure" />純度防綁架
+          <input type="checkbox" id="chk-pure" />純度防綁架<span class="term-q" data-term="ctrl_pure" role="button" tabindex="0" aria-label="純度防綁架說明">?</span>
         </label>
       </div>
 
@@ -177,11 +177,11 @@
                 <th class="center">#</th>
                 <th class="left">代號 / 名稱</th>
                 <th>收盤價</th>
-                <th id="bu-th-w">近3日漲跌</th>
+                <th id="bu-th-w">近3日漲跌 <span class="term-q" data-term="col_ret_w" role="button" tabindex="0" aria-label="週期漲跌說明">?</span></th>
                 <th>當日 1D%</th>
-                <th>自身量比 vs 20MA</th>
-                <th>日均成交(億)</th>
-                <th class="center">格局總分 / 位置</th>
+                <th>自身量比 vs 20MA <span class="term-q" data-term="stock_rvol" role="button" tabindex="0" aria-label="自身量比說明">?</span></th>
+                <th>日均成交(億) <span class="term-q" data-term="col_avg_turn" role="button" tabindex="0" aria-label="日均成交說明">?</span></th>
+                <th class="center">格局總分 / 位置 <span class="term-q" data-term="geju_zone_overview" role="button" tabindex="0" aria-label="格局總分與位置說明">?</span></th>
                 <th class="left">所屬題材 / 細產業（點擊開抽屜）</th>
               </tr>
             </thead>
@@ -252,14 +252,14 @@
           <thead>
             <tr>
               <th class="center" data-sort="rank">#</th>
-              <th class="left" data-sort="name">細產業 / 象限</th>
-              <th data-sort="ew_ret_pct">等權 / 加權漲跌</th>
-              <th class="center" data-sort="surge_score">強勢股密度</th>
-              <th class="center" data-sort="breadth_pct">上漲廣度</th>
-              <th class="center" data-sort="median_rvol">中位自身量比</th>
-              <th class="center" data-sort="inflow_streak">連漲延續 (近5日)</th>
-              <th data-sort="turn_yi">成交值(億) / 比重</th>
-              <th class="center" data-sort="sweet_count">★格局甜蜜點</th>
+              <th class="left" data-sort="name">細產業 / 象限 <span class="term-q" data-term="quad_overview" role="button" tabindex="0" aria-label="四象限說明">?</span></th>
+              <th data-sort="ew_ret_pct">等權 / 加權漲跌 <span class="term-q" data-term="ew_vs_weighted" role="button" tabindex="0" aria-label="等權與加權漲跌說明">?</span></th>
+              <th class="center" data-sort="surge_score">強勢股密度 <span class="term-q" data-term="surge_density" role="button" tabindex="0" aria-label="強勢股密度說明">?</span></th>
+              <th class="center" data-sort="breadth_pct">上漲廣度 <span class="term-q" data-term="breadth" role="button" tabindex="0" aria-label="上漲廣度說明">?</span></th>
+              <th class="center" data-sort="median_rvol">中位自身量比 <span class="term-q" data-term="median_rvol" role="button" tabindex="0" aria-label="中位自身量比說明">?</span></th>
+              <th class="center" data-sort="inflow_streak">連漲延續 (近5日) <span class="term-q" data-term="heat_5d" role="button" tabindex="0" aria-label="5日熱度格說明">?</span></th>
+              <th data-sort="turn_yi">成交值(億) / 比重 <span class="term-q" data-term="share_and_delta" role="button" tabindex="0" aria-label="成交比重與增量說明">?</span></th>
+              <th class="center" data-sort="sweet_count">★格局甜蜜點 <span class="term-q" data-term="geju_sweet" role="button" tabindex="0" aria-label="雙軸甜蜜點說明">?</span></th>
               <th class="left">領漲代表股（按漲幅）</th>
               <th class="center">近20日走勢</th>
             </tr>
@@ -288,10 +288,10 @@
 
         <div class="preset-bar" id="quad-filter-bar">
           <button class="preset-btn active" data-qf="all">全部象限</button>
-          <button class="preset-btn" data-qf="SURGE_START">🚀 吸金起漲（左上）</button>
-          <button class="preset-btn" data-qf="CROWDED_HOT">🔥 擁擠過熱（右上）</button>
-          <button class="preset-btn" data-qf="OUTFLOW_FADE">🍂 資金退潮（右下）</button>
-          <button class="preset-btn" data-qf="COLD_BASE">💎 冷門築底（左下）</button>
+          <button class="preset-btn" data-qf="SURGE_START">🚀 吸金起漲（左上）<span class="term-q" data-term="quad_SURGE_START" role="button" tabindex="0" aria-label="吸金起漲說明">?</span></button>
+          <button class="preset-btn" data-qf="CROWDED_HOT">🔥 擁擠過熱（右上）<span class="term-q" data-term="quad_CROWDED_HOT" role="button" tabindex="0" aria-label="擁擠過熱說明">?</span></button>
+          <button class="preset-btn" data-qf="OUTFLOW_FADE">🍂 資金退潮（右下）<span class="term-q" data-term="quad_OUTFLOW_FADE" role="button" tabindex="0" aria-label="資金退潮說明">?</span></button>
+          <button class="preset-btn" data-qf="COLD_BASE">💎 冷門築底（左下）<span class="term-q" data-term="quad_COLD_BASE" role="button" tabindex="0" aria-label="冷門築底說明">?</span></button>
         </div>
 
         <div class="chart-box" id="quad-chart-box"></div>
@@ -344,6 +344,9 @@
   <!-- Floating Tooltip -->
   <div id="floating-tip" class="floating-tip hidden"></div>
 
+  <!-- Click-to-Explain Term Popover -->
+  <div id="term-popover" class="term-popover hidden" role="dialog" aria-modal="false" aria-label="名詞解釋"></div>
+
   <!-- Constituent Drill-Down Drawer -->
   <div id="drawer-backdrop" class="drawer-backdrop hidden" role="dialog" aria-modal="true">
     <div class="drawer" id="drawer">
@@ -367,8 +370,8 @@
         <div class="panel-head" style="margin-bottom:8px;">
           <div class="preset-bar" style="margin:0;" id="drawer-filter-bar">
             <button class="preset-btn active" data-df="all">全部成分股</button>
-            <button class="preset-btn gold" data-df="sweet">只看 ★ 雙軸甜蜜點</button>
-            <button class="preset-btn" data-df="inv">只看 值得投資</button>
+            <button class="preset-btn gold" data-df="sweet">只看 ★ 雙軸甜蜜點<span class="term-q" data-term="geju_sweet" role="button" tabindex="0" aria-label="雙軸甜蜜點說明">?</span></button>
+            <button class="preset-btn" data-df="inv">只看 值得投資<span class="term-q" data-term="geju_inv" role="button" tabindex="0" aria-label="值得投資說明">?</span></button>
           </div>
           <span class="text-muted" id="drawer-stock-count" style="font-size:12px;"></span>
         </div>
@@ -383,11 +386,11 @@
                 <th data-dsort="r3">3D%</th>
                 <th data-dsort="r5">5D%</th>
                 <th data-dsort="r20">20D%</th>
-                <th data-dsort="turn_yi">日均成交(億) / 佔比</th>
-                <th data-dsort="rvol">自身量比</th>
-                <th class="center" data-dsort="score">格局總分</th>
-                <th class="center" data-dsort="dist_l">現價位置（<span id="drawer-vh-lbl">2027E</span>）</th>
-                <th class="center">L～M～H 區間</th>
+                <th data-dsort="turn_yi">日均成交(億) / 佔比 <span class="term-q" data-term="drawer_turn_share" role="button" tabindex="0" aria-label="日均成交與佔比說明">?</span></th>
+                <th data-dsort="rvol">自身量比 <span class="term-q" data-term="stock_rvol" role="button" tabindex="0" aria-label="自身量比說明">?</span></th>
+                <th class="center" data-dsort="score">格局總分 <span class="term-q" data-term="geju_score" role="button" tabindex="0" aria-label="格局總分說明">?</span></th>
+                <th class="center" data-dsort="dist_l">現價位置（<span id="drawer-vh-lbl">2027E</span>）<span class="term-q" data-term="geju_zone_overview" role="button" tabindex="0" aria-label="現價位置說明">?</span></th>
+                <th class="center">L～M～H 區間 <span class="term-q" data-term="geju_lmh" role="button" tabindex="0" aria-label="目標價區間說明">?</span></th>
                 <th class="center">健診</th>
               </tr>
             </thead>

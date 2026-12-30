@@ -134,6 +134,43 @@ class TestTaxonomyAndData(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(site_dir, "data", "sector_flow.json")))
             self.assertTrue(os.path.exists(os.path.join(site_dir, ".nojekyll")))
 
+    def test_term_popover_definitions_complete(self):
+        import re
+
+        with open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8") as f:
+            html_txt = f.read()
+        with open(os.path.join(ROOT, "static", "app.js"), encoding="utf-8") as f:
+            js_txt = f.read()
+
+        # Parse keys defined at top level inside `const TERM_DEFS = { ... };`
+        m = re.search(r"const TERM_DEFS = \{(.*?)\n  \};", js_txt, re.S)
+        self.assertIsNotNone(m, "TERM_DEFS dictionary not found in static/app.js")
+        defined_keys = set(re.findall(r"^\s{4}([a-zA-Z0-9_]+):\s*\{", m.group(1), re.M))
+        self.assertGreaterEqual(len(defined_keys), 40, "Expected rich TERM_DEFS coverage")
+
+        used_keys = set(re.findall(r'data-term="([a-zA-Z0-9_]+)"', html_txt))
+        used_keys |= set(re.findall(r'data-term="([a-zA-Z0-9_]+)"', js_txt))
+        # Dynamic template keys interpolated at runtime
+        dynamic_keys = {
+            "quad_SURGE_START",
+            "quad_CROWDED_HOT",
+            "quad_OUTFLOW_FADE",
+            "quad_COLD_BASE",
+            "zone_EXTREME_LOW",
+            "zone_BELOW_L",
+            "zone_L_TO_MID",
+            "zone_MID_TO_H",
+            "zone_RERATING_OR_HOT",
+            "zone_NA",
+            "kind_theme",
+            "kind_official",
+            "kind_custom",
+            "stage_weak_fall",
+            "stage_flow_fade",
+        }
+        missing = sorted((used_keys | dynamic_keys) - defined_keys)
+        self.assertEqual(missing, [], f"Missing TERM_DEFS entries for data-term keys: {missing}")
+
 
 if __name__ == "__main__":
     unittest.main()
